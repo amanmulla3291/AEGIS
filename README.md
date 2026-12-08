@@ -1,0 +1,176 @@
+# AEGIS — Bastion Cluster Command
+
+Android client for the **Beowulf Bastion** cluster: a phone-sized command deck
+for `mgmt01`, Slurm and the D-Link fabric, talking to the FastAPI gateway over
+Tailscale.
+
+> **On the name.** The handover plan asked for something Avengers-flavoured.
+> Marvel's names and marks are theirs, so this ships as **AEGIS** — the mythic
+> shield the Avengers' own naming borrowed from — with original artwork. Rename
+> freely in `res/values/strings.xml` and `applicationId`.
+
+The launcher icon is an original hex shield enclosing a six-node constellation
+wired to a glowing head node: the bastion around the cluster, `mgmt01` at the
+centre. It is a pure vector adaptive icon with a monochrome layer for themed
+icons; there are no raster assets to regenerate.
+
+---
+
+## 1. Build it
+
+```bash
+# Android Studio: File -> Open -> this folder, then Run.
+# Command line (generate the wrapper once, this repo ships only the properties):
+gradle wrapper --gradle-version 8.14.3
+./gradlew assembleDebug
+```
+
+Requirements: JDK 17, Android SDK 36, AGP 8.13 / Kotlin 2.2 (pinned in
+`gradle/libs.versions.toml`). `minSdk` is 26, so the adaptive icon needs no
+legacy PNG fallbacks.
+
+Bake in a default gateway at build time instead of typing it on the phone:
+
+```bash
+./gradlew assembleDebug -PdefaultBaseUrl=http://100.64.0.1:8000/
+```
+
+### Try it without the cluster
+
+```bash
+python3 tools/mock_gateway.py --port 8000 --token devtoken
+```
+
+Stdlib only — no FastAPI needed. It serves the real contract and mutates state,
+so drain, resume, reboot, WoL and scancel visibly take effect. Point the app at
+`http://10.0.2.2:8000/` from an emulator (that is the host loopback) or at your
+laptop's LAN address from a physical device, token `devtoken`. `node02` is
+deliberately wired at 1G on a 10G SFP+ port and `node04` is powered off, so the
+amber under-speed badge and the `N/A` telemetry paths are both exercised.
+
+## 2. Where things live
+
+```
+com.aegis.bastion/
+├── MainActivity.kt          tabs, top bar, snackbar, lifecycle-aware poll loop
+├── AegisApp.kt              manual DI (no Hilt; the app is too small to need it)
+├── data/
+│   ├── ClusterApi.kt        Retrofit surface for the gateway
+│   ├── ClusterRepository.kt OkHttp (5s connect/read), auth, error classification
+│   ├── ApiResult.kt         Success / HttpError / NetworkError / ConfigError
+│   └── TokenStore.kt        DataStore + Tink AES-256-GCM, Keystore-wrapped
+├── model/ClusterModels.kt   tolerant kotlinx.serialization models
+├── ui/
+│   ├── theme/               dark-only command-deck palette, state colours
+│   ├── components/          StatusBadge, ConfirmActionDialog, DrainReasonDialog
+│   └── screens/             Nodes, Jobs, Switch, Settings
+└── viewmodel/               StateFlow UI state, polling, actions, messages
+```
+
+Tabs are named for the job rather than the plumbing: **Nodes**, **Queue**,
+**Fabric**, **Link**.
+
+## 3. Screens
+
+**Nodes.** Head-node card for `mgmt01` — CPU, RAM, root disk as threshold-tinted
+gauges (amber at 75%, red at 90%), 1-minute load, and a live LINK UP / LINK DOWN
+badge carrying the last transport error. Then one card per node with a
+colour-coded state pill, the Slurm `A/I/O/T` allocation and its bar, memory,
+load, Netdata temperature and CPU, and the Slurm reason when non-empty. Nodes
+flagged `*` get a NOT RESPONDING chip, `~` gets POWERED OFF.
+
+Controls are state-aware: a drained or down node offers **Resume**, everything
+else offers **Drain**; **Reboot** and **Wake** are always present. Drain opens a
+reason field pre-filled from `R.string.drain_default_reason`; Resume, Reboot and
+Wake each take a confirmation, with Reboot spelling out that running work is
+lost. One action runs at a time, and each one refreshes the dashboard the moment
+it returns.
+
+**Queue.** `All / RUNNING / PENDING` chips over the squeue list — id, name, user,
+partition, state, runtime and assigned nodes (pending jobs show the Slurm reason
+in their place). Cancel is confirmed with the job's id, name and owner spelled
+out. The tab icon carries a live badge of running + pending jobs.
+
+**Fabric.** Mapped switch ports with an accent rail for health, link state,
+negotiated speed, and an amber `↓10G` badge when a link is up but below its
+`expected_mbps` — the 10G-at-1G case. `reachable: false` draws a warning banner
+and leaves the last known port list readable underneath.
+
+**Link.** Base URL, Bearer token (masked, with a reveal toggle), polling cadence
+(2s / 3s / 5s / 10s / Paused), **Test connection** reporting the HTTP status or
+network error verbatim with a node and job count, and Save.
+
+## 4. Polling and resilience
+
+Polling is driven from `repeatOnLifecycle(Lifecycle.State.STARTED)`, so it stops
+when the app backgrounds and fires an immediate poll on return. Changing the
+interval or the connection restarts the loop through `collectLatest` without
+leaking the old one; **Paused** polls once and then waits for the refresh button.
+
+A failed poll never clears the screen: the last good snapshot stays, the badge
+flips to LINK DOWN, and the error is shown in the head card. Timeouts, unknown
+hosts, TLS failures and 401/403 are distinguished so the operator knows whether
+to look at Tailscale or at the token. `hw.temp_c`, `hw.cpu_pct`, a missing `hw`
+block and an unreachable switch are all valid partial states.
+
+## 5. Security posture
+
+`network_security_config.xml` denies cleartext everywhere, then re-permits it
+only for `100.64.0.0/10` (enumerated as 64 prefix groups, since Android's matcher
+has no CIDR support) and `*.ts.net`. A typo in the base URL cannot put a Bearer
+token on the open internet. Running `tailscale cert` on `mgmt01` lets you delete
+the cleartext block entirely.
+
+The token is sealed with a Tink AES-256-GCM AEAD whose keyset is wrapped by an
+Android Keystore master key, held in DataStore, written off the main thread, and
+excluded from cloud backup and device transfer. If a future Tink release removes
+`AndroidKeysetManager`, swap `TokenStore.aead()` for the replacement helper — it
+is the only place that touches the keyset.
+
+## 6. Milestones
+
+| Milestone | Status | Where |
+|---|---|---|
+| **M1** Network & models | Done | `model/`, `data/`, `res/xml/network_security_config.xml` |
+| **M2** Core UI & polling | Done | `MainActivity.kt`, `viewmodel/`, `ui/screens/` |
+| **M3** Admin controls | Done | `ui/components/`, action paths in `ClusterRepository` |
+| **M4** Release build | Rules in place, signing left to you | `proguard-rules.pro`, `app/build.gradle.kts` |
+
+The release build currently reuses the debug signing config so `assembleRelease`
+works out of the box. Before shipping, create a keystore and replace it:
+
+```kotlin
+signingConfigs.create("release") {
+    storeFile = file(providers.gradleProperty("aegisStoreFile").get())
+    storePassword = providers.gradleProperty("aegisStorePassword").get()
+    keyAlias = providers.gradleProperty("aegisKeyAlias").get()
+    keyPassword = providers.gradleProperty("aegisKeyPassword").get()
+}
+```
+
+Keep those four properties in `~/.gradle/gradle.properties`, never in the repo.
+
+## 7. Acceptance checklist
+
+- [ ] `GET /api/v1/dashboard` deserializes over Tailscale with Bearer auth (M1)
+- [ ] 3s polling in the foreground; nothing on the wire while backgrounded (M2)
+- [ ] Airplane mode shows LINK DOWN with a timeout message and keeps the last
+      snapshot; recovery needs no restart (M2)
+- [ ] Drain with a reason, then Resume, both reflected on the next poll (M3)
+- [ ] Reboot and WoL each require confirmation before any request leaves (M3)
+- [ ] Cancel removes the job from the queue and the tab badge drops (M3)
+- [ ] A node with no Netdata chart shows `N/A`, not an error (M2)
+- [ ] Switch marked unreachable shows the banner, ports still listed (M2)
+- [ ] `assembleRelease` with R8: models still deserialize, no cleartext outside
+      the tailnet, verified on a physical device (M4)
+
+## 8. Known gaps
+
+The plan's package was `com.cluster.father`; this uses `com.aegis.bastion` to
+match the app name — a rename is a find-and-replace plus `applicationId` and
+`namespace`. The gateway JSON shape in `docs/API_CONTRACT.md` is inferred from
+the plan rather than from a live response: if the real gateway names a field
+differently, change the `@SerialName` and nothing else moves. `./gradlew test` covers
+state parsing, A/I/O/T handling, partial telemetry and the under-speed rule;
+`ClusterRepository`'s error mapping is the next thing worth covering, and there
+are no instrumentation tests yet.

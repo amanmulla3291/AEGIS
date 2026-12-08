@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AEGIS</string>
+    <string name="app_subtitle">Bastion Cluster Command</string>
+
+    <string name="tab_nodes">Nodes</string>
+    <string name="tab_jobs">Queue</string>
+    <string name="tab_switch">Fabric</string>
+    <string name="tab_settings">Link</string>
+
+    <string name="action_drain">Drain</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_reboot">Reboot</string>
+    <string name="action_wake">Wake</string>
+    <string name="action_refresh">Refresh now</string>
+
+    <string name="drain_default_reason">Drained from AEGIS mobile</string>
+    <string name="test_connection">Test connection</string>
+    <string name="base_url_label">mgmt01 base URL</string>
+    <string name="token_label">Bearer token</string>
+    <string name="poll_interval_label">Polling interval</string>
+</resources>

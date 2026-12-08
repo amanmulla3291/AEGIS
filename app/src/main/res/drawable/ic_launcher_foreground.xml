@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AEGIS mark - original artwork.
+  A hex shield (the "bastion") enclosing a six-node cluster constellation
+  wired to a glowing head node at the centre (mgmt01).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer hex shield ring -->
+    <path
+        android:pathData="M54,20 L83.4,37 L83.4,71 L54,88 L24.6,71 L24.6,37 Z"
+        android:strokeWidth="5"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="24"
+                android:startY="20"
+                android:endX="84"
+                android:endY="88">
+                <item android:offset="0" android:color="#FF67E8F9" />
+                <item android:offset="0.5" android:color="#FF22D3EE" />
+                <item android:offset="1" android:color="#FF3B82F6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner hex, faint -->
+    <path
+        android:pathData="M54,30 L74.8,42 L74.8,66 L54,78 L33.2,66 L33.2,42 Z"
+        android:strokeColor="#4D22D3EE"
+        android:strokeWidth="1.4"
+        android:strokeLineJoin="round" />
+
+    <!-- Spokes: head node to each compute node -->
+    <path
+        android:pathData="M54,54 L54,31 M54,54 L74,42.5 M54,54 L74,65.5 M54,54 L54,77 M54,54 L34,65.5 M54,54 L34,42.5"
+        android:strokeColor="#9922D3EE"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+
+    <!-- Six compute nodes -->
+    <path android:fillColor="#FF67E8F9" android:pathData="M54,26.5 a4.5,4.5 0 1,0 0.1,0 z" />
+    <path android:fillColor="#FF67E8F9" android:pathData="M74,38 a4.5,4.5 0 1,0 0.1,0 z" />
+    <path android:fillColor="#FF67E8F9" android:pathData="M74,61 a4.5,4.5 0 1,0 0.1,0 z" />
+    <path android:fillColor="#FF67E8F9" android:pathData="M54,72.5 a4.5,4.5 0 1,0 0.1,0 z" />
+    <path android:fillColor="#FF67E8F9" android:pathData="M34,61 a4.5,4.5 0 1,0 0.1,0 z" />
+    <path android:fillColor="#FF67E8F9" android:pathData="M34,38 a4.5,4.5 0 1,0 0.1,0 z" />
+
+    <!-- Head node core halo -->
+    <path android:fillColor="#33F59E0B" android:pathData="M54,42 a12,12 0 1,0 0.1,0 z" />
+    <path android:pathData="M54,46 a8,8 0 1,0 0.1,0 z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="54"
+                android:gradientRadius="8">
+                <item android:offset="0" android:color="#FFFEF3C7" />
+                <item android:offset="0.6" android:color="#FFFBBF24" />
+                <item android:offset="1" android:color="#FFF59E0B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

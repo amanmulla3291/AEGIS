@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="aegis_background">#FF0B1220</color>
+    <color name="aegis_surface">#FF111B2E</color>
+    <color name="aegis_cyan">#FF22D3EE</color>
+</resources>

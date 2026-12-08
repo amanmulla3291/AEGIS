@@ -1,0 +1,228 @@
+package com.aegis.bastion
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SettingsEthernet
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aegis.bastion.ui.screens.JobsScreen
+import com.aegis.bastion.ui.screens.NodesScreen
+import com.aegis.bastion.ui.screens.SettingsScreen
+import com.aegis.bastion.ui.screens.SwitchScreen
+import com.aegis.bastion.ui.theme.AegisGreen
+import com.aegis.bastion.ui.theme.AegisRed
+import com.aegis.bastion.ui.theme.AegisTheme
+import com.aegis.bastion.viewmodel.ClusterViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AegisTheme { AegisRoot() }
+        }
+    }
+}
+
+private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
+    NODES(R.string.tab_nodes, Icons.Outlined.Dns),
+    JOBS(R.string.tab_jobs, Icons.Outlined.Terminal),
+    FABRIC(R.string.tab_switch, Icons.Outlined.SettingsEthernet),
+    LINK(R.string.tab_settings, Icons.Outlined.Hub),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AegisRoot(viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory)) {
+
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val jobFilter by viewModel.jobFilter.collectAsStateWithLifecycle()
+    val jobs by viewModel.filteredJobs.collectAsStateWithLifecycle()
+
+    var tab by rememberSaveable { mutableStateOf(AegisTab.NODES) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Lifecycle-aware polling: runs only while STARTED, refreshes on return.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.runPollingLoop()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.messageFlow.collect { message ->
+            snackbarHostState.showSnackbar(
+                message = message.text,
+                withDismissAction = message.isError,
+                duration = if (message.isError) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_aegis_mark),
+                            contentDescription = null,
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(
+                                stringResource(R.string.app_name),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                letterSpacing = 2.sp,
+                            )
+                            Text(
+                                text = statusLine(
+                                    ok = state.lastPollOk,
+                                    pollLabel = settings?.pollInterval?.label ?: "—",
+                                    updatedAtMs = state.lastUpdatedAtMs,
+                                ),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (state.lastPollOk) AegisGreen else AegisRed,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = viewModel::refreshNow) {
+                        Icon(
+                            Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh),
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                AegisTab.entries.forEach { entry ->
+                    NavigationBarItem(
+                        selected = tab == entry,
+                        onClick = { tab = entry },
+                        icon = {
+                            if (entry == AegisTab.JOBS && state.activeJobCount > 0) {
+                                BadgedBox(badge = { Badge { Text("${state.activeJobCount}") } }) {
+                                    Icon(entry.icon, contentDescription = null)
+                                }
+                            } else {
+                                Icon(entry.icon, contentDescription = null)
+                            }
+                        },
+                        label = { Text(stringResource(entry.labelRes), fontSize = 11.sp) },
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when (tab) {
+                AegisTab.NODES -> NodesScreen(
+                    state = state,
+                    onDrain = viewModel::drain,
+                    onResume = viewModel::resume,
+                    onReboot = viewModel::reboot,
+                    onWake = viewModel::wake,
+                )
+
+                AegisTab.JOBS -> JobsScreen(
+                    jobs = jobs,
+                    filter = jobFilter,
+                    hasLoadedOnce = state.hasLoadedOnce,
+                    busyJobId = state.actionInFlight
+                        ?.takeIf { it.startsWith("cancel:") }
+                        ?.removePrefix("cancel:"),
+                    onFilterChange = viewModel::setJobFilter,
+                    onCancelJob = viewModel::cancelJob,
+                )
+
+                AegisTab.FABRIC -> SwitchScreen(
+                    fabric = state.snapshot?.switchFabric,
+                    hasLoadedOnce = state.hasLoadedOnce,
+                )
+
+                AegisTab.LINK -> SettingsScreen(
+                    settings = settings,
+                    onSave = { url, token, interval ->
+                        viewModel.saveSettings(url, token, interval)
+                    },
+                    onIntervalChange = viewModel::setPollInterval,
+                    onTest = viewModel::testConnection,
+                )
+            }
+        }
+    }
+}
+
+private fun statusLine(ok: Boolean, pollLabel: String, updatedAtMs: Long?): String {
+    val stamp = updatedAtMs?.let {
+        val seconds = ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+        "${seconds}s ago"
+    } ?: "never"
+    return if (ok) "LINKED · $pollLabel · $stamp" else "NO LINK · retrying $pollLabel"
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Launch theme only. Dark is enforced, so there is no values-night variant:
+      the Compose theme (ui/theme/Theme.kt) always uses the dark scheme.
+    -->
+    <style name="Theme.Aegis" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/aegis_background</item>
+        <item name="android:navigationBarColor">@color/aegis_background</item>
+        <item name="android:windowBackground">@color/aegis_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

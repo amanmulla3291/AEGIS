@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext HTTP is denied everywhere by default. It is permitted ONLY for the
+  Tailscale CGNAT space (100.64.0.0/10) and MagicDNS names, so a misconfigured
+  base URL can never leak a Bearer token over the open internet.
+
+  Android's domain matcher has no CIDR support, so the 100.64.0.0/10 block is
+  enumerated as its 64 /16-prefixed octet groups (100.64.* .. 100.127.*).
+  If you front mgmt01 with `tailscale cert` HTTPS, you can delete the whole
+  cleartext block below and run HTTPS-only.
+-->
+<network-security-config>
+
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Tailscale MagicDNS: adjust to your tailnet name. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">ts.net</domain>
+    </domain-config>
+
+    <!-- Tailscale CGNAT literals: 100.64.0.0/10 -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">100.64</domain>
+        <domain includeSubdomains="true">100.65</domain>
+        <domain includeSubdomains="true">100.66</domain>
+        <domain includeSubdomains="true">100.67</domain>
+        <domain includeSubdomains="true">100.68</domain>
+        <domain includeSubdomains="true">100.69</domain>
+        <domain includeSubdomains="true">100.70</domain>
+        <domain includeSubdomains="true">100.71</domain>
+        <domain includeSubdomains="true">100.72</domain>
+        <domain includeSubdomains="true">100.73</domain>
+        <domain includeSubdomains="true">100.74</domain>
+        <domain includeSubdomains="true">100.75</domain>
+        <domain includeSubdomains="true">100.76</domain>
+        <domain includeSubdomains="true">100.77</domain>
+        <domain includeSubdomains="true">100.78</domain>
+        <domain includeSubdomains="true">100.79</domain>
+        <domain includeSubdomains="true">100.80</domain>
+        <domain includeSubdomains="true">100.81</domain>
+        <domain includeSubdomains="true">100.82</domain>
+        <domain includeSubdomains="true">100.83</domain>
+        <domain includeSubdomains="true">100.84</domain>
+        <domain includeSubdomains="true">100.85</domain>
+        <domain includeSubdomains="true">100.86</domain>
+        <domain includeSubdomains="true">100.87</domain>
+        <domain includeSubdomains="true">100.88</domain>
+        <domain includeSubdomains="true">100.89</domain>
+        <domain includeSubdomains="true">100.90</domain>
+        <domain includeSubdomains="true">100.91</domain>
+        <domain includeSubdomains="true">100.92</domain>
+        <domain includeSubdomains="true">100.93</domain>
+        <domain includeSubdomains="true">100.94</domain>
+        <domain includeSubdomains="true">100.95</domain>
+        <domain includeSubdomains="true">100.96</domain>
+        <domain includeSubdomains="true">100.97</domain>
+        <domain includeSubdomains="true">100.98</domain>
+        <domain includeSubdomains="true">100.99</domain>
+        <domain includeSubdomains="true">100.100</domain>
+        <domain includeSubdomains="true">100.101</domain>
+        <domain includeSubdomains="true">100.102</domain>
+        <domain includeSubdomains="true">100.103</domain>
+        <domain includeSubdomains="true">100.104</domain>
+        <domain includeSubdomains="true">100.105</domain>
+        <domain includeSubdomains="true">100.106</domain>
+        <domain includeSubdomains="true">100.107</domain>
+        <domain includeSubdomains="true">100.108</domain>
+        <domain includeSubdomains="true">100.109</domain>
+        <domain includeSubdomains="true">100.110</domain>
+        <domain includeSubdomains="true">100.111</domain>
+        <domain includeSubdomains="true">100.112</domain>
+        <domain includeSubdomains="true">100.113</domain>
+        <domain includeSubdomains="true">100.114</domain>
+        <domain includeSubdomains="true">100.115</domain>
+        <domain includeSubdomains="true">100.116</domain>
+        <domain includeSubdomains="true">100.117</domain>
+        <domain includeSubdomains="true">100.118</domain>
+        <domain includeSubdomains="true">100.119</domain>
+        <domain includeSubdomains="true">100.120</domain>
+        <domain includeSubdomains="true">100.121</domain>
+        <domain includeSubdomains="true">100.122</domain>
+        <domain includeSubdomains="true">100.123</domain>
+        <domain includeSubdomains="true">100.124</domain>
+        <domain includeSubdomains="true">100.125</domain>
+        <domain includeSubdomains="true">100.126</domain>
+        <domain includeSubdomains="true">100.127</domain>
+    </domain-config>
+
+    <!-- Emulator loopback for the mock gateway in tools/mock_gateway.py -->
+    <debug-overrides cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
