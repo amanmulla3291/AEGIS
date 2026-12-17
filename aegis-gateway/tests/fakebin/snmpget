@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Fake net-snmp snmpget for the DGS-1250-52X. Touch $AEGIS_FAKE_SNMP_DOWN to simulate a timeout."""
+import os, sys
+if os.path.exists(os.environ.get("AEGIS_FAKE_SNMP_DOWN", "/tmp/aegis-snmp-down")):
+    print("Timeout: No Response from 10.10.0.2.", file=sys.stderr)
+    sys.exit(1)
+if sys.argv[-1] == "1.3.6.1.2.1.1.1.0":
+    print('"DGS-1250-52X Gigabit Ethernet Smart Managed Switch"')
+    sys.exit(0)
+assert "-Oqve" in sys.argv and "-v2c" in sys.argv, sys.argv
+for oid in [a for a in sys.argv[1:] if a.startswith("1.3.6.1.2.1.")]:
+    idx = int(oid.rsplit(".", 1)[1])
+    if oid.startswith("1.3.6.1.2.1.2.2.1.8."):          # ifOperStatus
+        print("2" if idx == 52 else "1")
+    else:                                                # ifHighSpeed
+        print({49: 10000, 50: 1000, 51: 10000, 52: 0}.get(idx, 1000))

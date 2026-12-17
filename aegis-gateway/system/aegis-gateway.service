@@ -1,0 +1,23 @@
+[Unit]
+Description=AEGIS gateway - mgmt01 API for the Bastion cluster mobile app
+Documentation=file:///opt/aegis-gateway/README.md
+After=network-online.target tailscaled.service munge.service netdata.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aegis
+Group=aegis
+WorkingDirectory=/opt/aegis-gateway
+ExecStart=/opt/aegis-gateway/venv/bin/python -m aegis_gateway --config /etc/aegis/config.yaml
+Restart=on-failure
+RestartSec=5
+# Hardening that still lets sudo -> aegis-action -> ssh/scontrol work.
+# (NoNewPrivileges and ProtectHome would break the reboot/drain path.)
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

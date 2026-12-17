@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _state
+fmt = sys.argv[sys.argv.index("-o") + 1]
+assert fmt == "%i|%u|%P|%T|%M|%l|%D|%N|%r|%j", fmt
+for job in _state.load()["jobs"]:
+    print("|".join(job))

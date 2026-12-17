@@ -1,0 +1,4 @@
+# /etc/sudoers.d/aegis  (0440 root:root) - installed by install.sh
+# The gateway user may run exactly one root command, which validates its own args.
+Defaults:aegis !requiretty
+aegis ALL=(root) NOPASSWD: /usr/local/sbin/aegis-action

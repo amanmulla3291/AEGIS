@@ -35,6 +35,13 @@ Bake in a default gateway at build time instead of typing it on the phone:
 ./gradlew assembleDebug -PdefaultBaseUrl=http://100.64.0.1:8000/
 ```
 
+### The gateway on mgmt01
+
+The service the app talks to lives in [`aegis-gateway/`](aegis-gateway/). It reads
+Slurm, Netdata and the switch (SNMP) on `mgmt01` and serves the contract in
+`docs/API_CONTRACT.md` over Tailscale. Setup is in
+[`aegis-gateway/README.md`](aegis-gateway/README.md).
+
 ### Try it without the cluster
 
 ```bash
@@ -168,9 +175,8 @@ Keep those four properties in `~/.gradle/gradle.properties`, never in the repo.
 
 The plan's package was `com.cluster.father`; this uses `com.aegis.bastion` to
 match the app name — a rename is a find-and-replace plus `applicationId` and
-`namespace`. The gateway JSON shape in `docs/API_CONTRACT.md` is inferred from
-the plan rather than from a live response: if the real gateway names a field
-differently, change the `@SerialName` and nothing else moves. `./gradlew test` covers
+`namespace`. The JSON shape in `docs/API_CONTRACT.md` is what `aegis-gateway/` serves;
+if a field is ever renamed there, change the `@SerialName` and nothing else moves. `./gradlew test` covers
 state parsing, A/I/O/T handling, partial telemetry and the under-speed rule;
 `ClusterRepository`'s error mapping is the next thing worth covering, and there
 are no instrumentation tests yet.

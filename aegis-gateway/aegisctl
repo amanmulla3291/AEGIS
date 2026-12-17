@@ -1,0 +1,98 @@
+#!/bin/bash
+# aegisctl - day-to-day helper for the AEGIS gateway on mgmt01.
+#   sudo aegisctl check    collect once as the service user, print a readable summary,
+#                          then hit the running service over HTTP with the real token
+#   sudo aegisctl apply    rebuild the action allowlist from config + sinfo, restart, check
+#   sudo aegisctl allowlist  only rebuild /etc/aegis/action-nodes
+#   sudo aegisctl token    print the Bearer token to paste into the app
+#   sudo aegisctl url      print the base URL to paste into the app
+#        aegisctl logs     follow the service log (actions are audited here)
+set -uo pipefail
+PREFIX=/opt/aegis-gateway
+CONF=/etc/aegis/config.yaml
+PY="$PREFIX/venv/bin/python"
+
+need_root() { [[ $EUID -eq 0 ]] || { echo "aegisctl $1: run with sudo" >&2; exit 1; }; }
+
+conf_get() {  # conf_get listen.host
+    "$PY" - "$CONF" "$1" <<'PYEOF'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])) or {}
+for k in sys.argv[2].split("."):
+    d = d.get(k) if isinstance(d, dict) else None
+print("" if d is None else d)
+PYEOF
+}
+
+app_url() {
+    local host port dns
+    host="$(conf_get listen.host)"; port="$(conf_get listen.port)"
+    host="${host:-127.0.0.1}"; port="${port:-8000}"
+    if [[ "$host" == "127.0.0.1" || "$host" == "localhost" ]]; then
+        dns="$(tailscale status --json 2>/dev/null | "$PY" -c \
+            'import json,sys; print(json.load(sys.stdin).get("Self",{}).get("DNSName","").rstrip("."))' 2>/dev/null)"
+        if [[ -n "$dns" ]] && tailscale serve status 2>/dev/null | grep -q "127.0.0.1:$port"; then
+            echo "https://$dns/"
+        else
+            echo "(not exposed yet) run:  sudo tailscale serve --bg $port   then: aegisctl url" >&2
+            return 1
+        fi
+    else
+        echo "http://$host:$port/"
+    fi
+}
+
+case "${1:-}" in
+    check)
+        need_root check
+        echo "== one collection as user aegis =="
+        ( cd "$PREFIX" && sudo -u aegis "$PY" -m aegis_gateway --config "$CONF" --once ) \
+            | ( cd "$PREFIX" && "$PY" -m aegis_gateway.summary ) || exit 1
+        echo
+        echo "== live service over HTTP =="
+        host="$(conf_get listen.host)"; port="$(conf_get listen.port)"
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
+            -H "Authorization: Bearer $(cat /etc/aegis/token)" \
+            "http://${host:-127.0.0.1}:${port:-8000}/api/v1/dashboard")"
+        echo "GET /api/v1/dashboard -> HTTP $code"
+        [[ "$code" == "200" ]] || echo "service not answering: systemctl status aegis-gateway"
+        echo; echo -n "app URL: "; app_url || true
+        ;;
+    allowlist)
+        need_root allowlist
+        {
+            "$PY" - "$CONF" <<'PYEOF'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])) or {}
+for name in (d.get("nodes") or {}):
+    print(name)
+PYEOF
+            sinfo -h -N -o '%N' 2>/dev/null || true
+        } | grep -E '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$' \
+          | grep -vxF "$(conf_get head_name || echo mgmt01)" \
+          | sort -u > /etc/aegis/action-nodes.new
+        install -m 644 -o root -g root /etc/aegis/action-nodes.new /etc/aegis/action-nodes
+        rm -f /etc/aegis/action-nodes.new
+        echo "action allowlist: $(tr '\n' ' ' < /etc/aegis/action-nodes)"
+        ;;
+    apply)
+        need_root apply
+        "$0" allowlist || exit 1
+        systemctl restart aegis-gateway && sleep 2
+        "$0" check
+        ;;
+    token)
+        need_root token
+        cat /etc/aegis/token
+        ;;
+    url)
+        app_url
+        ;;
+    logs)
+        exec journalctl -u aegis-gateway -f -n 50
+        ;;
+    *)
+        sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+        exit 1
+        ;;
+esac

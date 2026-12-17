@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _state
+args = sys.argv[1:]
+if args[:1] == ["ping"]:
+    print("Slurmctld(primary) at mgmt01 is UP")
+    sys.exit(0)
+with open(os.environ.get("AEGIS_FAKE_LOG", "/tmp/aegis-fake.log"), "a") as fh:
+    fh.write("scontrol " + repr(args) + "\n")
+s = _state.load()
+if args[:1] == ["update"]:
+    kv = dict(a.split("=", 1) for a in args[1:])
+    node = kv["NodeName"]
+    if node not in s["nodes"]:
+        sys.exit(f"slurm_update error: Invalid node name specified ({node})")
+    if kv["State"] == "DRAIN":
+        s["nodes"][node]["state"] = "draining" if s["nodes"][node]["state"] != "idle" else "drained"
+        s["nodes"][node]["reason"] = kv.get("Reason", "")
+    elif kv["State"] == "RESUME":
+        s["nodes"][node]["state"] = "idle"
+        s["nodes"][node]["reason"] = "none"
+    _state.save(s)
+elif args[:1] == ["reboot"]:
+    pass
