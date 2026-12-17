@@ -1,0 +1,84 @@
+#!/bin/bash
+# /usr/local/sbin/aegis-action - the ONLY command the gateway may run as root.
+# Installed 0755 root:root; allowed for user `aegis` by /etc/sudoers.d/aegis.
+#
+#   aegis-action drain  <node> [reason]
+#   aegis-action resume <node>
+#   aegis-action reboot <node>
+#   aegis-action cancel <job_id>
+#
+# Every argument is validated here, independently of the gateway, so a
+# compromised gateway still cannot run arbitrary scontrol/ssh as root.
+set -euo pipefail
+
+# Site settings live in /etc/aegis/action.conf so re-running install.sh never
+# clobbers them. The file is parsed, not sourced, so it cannot run code as root.
+#   SLURM_BIN=/opt/slurm/bin   # empty = standard PATH
+#   REBOOT_METHOD=ssh          # ssh      -> root@node 'systemctl --no-block reboot' (immediate)
+#                              # scontrol -> scontrol reboot (needs RebootProgram in slurm.conf;
+#                              #             waits for the node to go idle)
+SLURM_BIN=""
+REBOOT_METHOD="ssh"
+CONF_FILE="/etc/aegis/action.conf"
+ALLOW_FILE="/etc/aegis/action-nodes"
+
+if [[ -f "$CONF_FILE" ]]; then
+    while IFS='=' read -r key value; do
+        value="${value%\"}"; value="${value#\"}"
+        case "$key" in
+            SLURM_BIN)     SLURM_BIN="$value" ;;
+            REBOOT_METHOD) REBOOT_METHOD="$value" ;;
+        esac
+    done < <(grep -E '^(SLURM_BIN|REBOOT_METHOD)=' "$CONF_FILE" || true)
+fi
+[[ "$REBOOT_METHOD" == "ssh" || "$REBOOT_METHOD" == "scontrol" ]] || REBOOT_METHOD="ssh"
+[[ -z "$SLURM_BIN" || "$SLURM_BIN" =~ ^/[A-Za-z0-9._/-]+$ ]] || SLURM_BIN=""
+
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+[[ -n "$SLURM_BIN" ]] && PATH="$SLURM_BIN:$PATH"
+export PATH
+
+die() { echo "aegis-action: $*" >&2; exit 2; }
+
+NODE_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'
+JOB_RE='^[0-9]+(_([0-9]+|\[[0-9,%-]+\]))?$'
+
+action="${1:-}"
+target="${2:-}"
+
+case "$action" in
+    drain|resume|reboot)
+        [[ "$target" =~ $NODE_RE ]] || die "invalid node name"
+        [[ -r "$ALLOW_FILE" ]] || die "$ALLOW_FILE missing"
+        grep -qxF -- "$target" "$ALLOW_FILE" || die "$target is not listed in $ALLOW_FILE"
+        ;;
+    cancel)
+        [[ "$target" =~ $JOB_RE ]] || die "invalid job id"
+        ;;
+    *)
+        die "usage: aegis-action {drain|resume|reboot} <node> [reason] | cancel <job_id>"
+        ;;
+esac
+
+logger -t aegis-action -- "uid=${SUDO_UID:-?} $action $target" 2>/dev/null || true
+
+case "$action" in
+    drain)
+        reason="$(printf '%s' "${3:-}" | tr -cd 'A-Za-z0-9 _.,:;()/@#+-' | cut -c1-120)"
+        [[ -n "${reason// /}" ]] || reason="Drained from AEGIS"
+        exec scontrol update NodeName="$target" State=DRAIN Reason="$reason"
+        ;;
+    resume)
+        exec scontrol update NodeName="$target" State=RESUME
+        ;;
+    reboot)
+        if [[ "$REBOOT_METHOD" == "scontrol" ]]; then
+            exec scontrol reboot nextstate=RESUME reason="AEGIS reboot" "$target"
+        fi
+        exec ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes \
+            "root@$target" 'systemctl --no-block reboot'
+        ;;
+    cancel)
+        exec scancel -- "$target"
+        ;;
+esac

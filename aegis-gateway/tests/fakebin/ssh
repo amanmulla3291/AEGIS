@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+import os, sys
+with open(os.environ.get("AEGIS_FAKE_LOG", "/tmp/aegis-fake.log"), "a") as fh:
+    fh.write("ssh " + repr(sys.argv[1:]) + "\n")

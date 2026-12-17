@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _state
+job = sys.argv[-1]
+with open(os.environ.get("AEGIS_FAKE_LOG", "/tmp/aegis-fake.log"), "a") as fh:
+    fh.write("scancel " + repr(sys.argv[1:]) + "\n")
+s = _state.load()
+before = len(s["jobs"])
+s["jobs"] = [j for j in s["jobs"] if j[0] != job]
+if len(s["jobs"]) == before:
+    sys.exit(f"scancel: error: Kill job error on job id {job}: Invalid job id specified")
+_state.save(s)

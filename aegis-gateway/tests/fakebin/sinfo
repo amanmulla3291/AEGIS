@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _state
+fmt = sys.argv[sys.argv.index("-o") + 1]
+s = _state.load()
+if fmt in ("%N|%T|%C", "%N"):          # preflight / aegisctl queries
+    for name, n in s["nodes"].items():
+        print("|".join([name, n["state"], n["cpus"]][: fmt.count("|") + 1]))
+    sys.exit(0)
+assert fmt == "%N|%T|%C|%m|%e|%O|%P|%E", fmt
+for name, n in s["nodes"].items():
+    for part in (["compute*", "debug"] if name == "node01" else ["compute*"]):
+        print(f"{name}|{n['state']}|{n['cpus']}|131072|N/A|{n['load']}|{part}|{n['reason']}")
