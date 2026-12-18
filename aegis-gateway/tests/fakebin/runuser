@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake runuser: record who we would have become, then run the command as ourselves.
+[ "$1" = "-u" ] || { echo "runuser: bad args" >&2; exit 1; }
+echo "runuser $2" >> "${AEGIS_FAKE_LOG:-/tmp/aegis-fake.log}"
+shift 3   # -u <user> --
+exec "$@"

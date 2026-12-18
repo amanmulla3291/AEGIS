@@ -42,7 +42,17 @@ def setup():
     with open(f"{WORK}/action-nodes", "w") as fh:
         fh.write("login01\nlogin02\nnode01\nnode02\nnode03\nnode04\n")
     with open(f"{WORK}/action.conf", "w") as fh:
-        fh.write(f"SLURM_BIN={FAKEBIN}\nREBOOT_METHOD=ssh\n")
+        fh.write(f"SLURM_BIN={FAKEBIN}\nREBOOT_METHOD=ssh\nPATH_MAP=/projects:{WORK}/srv/projects\n")
+    files = {
+        "home/ravi/md/slurm-48100.out": "step 1 ok\nstep 2 ok\nDone.\n",
+        "srv/projects/ananya/cfd-48150.log": "iter 1 residual 1e-3\n",
+        "srv/projects/ananya/cfd-48150.err": "Traceback: mesh not found\n",
+        "home/ravi/scan/scan-48160_002.out": "x" * 5000 + "TAIL",
+    }
+    for rel, text in files.items():
+        os.makedirs(os.path.dirname(f"{WORK}/{rel}"), exist_ok=True)
+        with open(f"{WORK}/{rel}", "w") as fh:
+            fh.write(text)
     wrapper = open(os.path.join(ROOT, "system/aegis-action")).read()
     wrapper = wrapper.replace('CONF_FILE="/etc/aegis/action.conf"', f'CONF_FILE="{WORK}/action.conf"')
     wrapper = wrapper.replace('ALLOW_FILE="/etc/aegis/action-nodes"', f'ALLOW_FILE="{WORK}/action-nodes"')
@@ -83,7 +93,8 @@ log_level: info
                PATH=f"{FAKEBIN}:{os.environ['PATH']}",
                AEGIS_FAKE_STATE=f"{WORK}/state.json",
                AEGIS_FAKE_LOG=f"{WORK}/actions.log",
-               AEGIS_FAKE_SNMP_DOWN=f"{WORK}/snmp-down")
+               AEGIS_FAKE_SNMP_DOWN=f"{WORK}/snmp-down",
+               AEGIS_FAKE_WORK=WORK)
     return env
 
 
@@ -101,7 +112,7 @@ def wait_http(url, timeout=15):
 def kotlin_contract_check(dash):
     """Every field the app declares must decode: right JSON type, ints where Kotlin has Int/Long."""
     kt = os.environ.get("AEGIS_APP_MODELS", os.path.join(
-        ROOT, "..", "aegis-cluster/app/src/main/java/com/aegis/bastion/model/ClusterModels.kt"))
+        ROOT, "..", "app/src/main/java/com/aegis/bastion/model/ClusterModels.kt"))
     if not os.path.exists(kt):
         print("  SKIP Kotlin contract check (set AEGIS_APP_MODELS to the app's ClusterModels.kt)")
         return []
@@ -282,6 +293,69 @@ def main():
         r = c.delete("/api/v1/jobs/99999", headers=AUTH)
         check(r.status_code == 502 and "Invalid job id" in r.json()["detail"], "unknown job -> 502 with detail")
 
+
+        print("\n[job history]")
+        r = c.get("/api/v1/jobs/history", headers=AUTH)
+        check(r.status_code == 200, f"history 200 ({r.status_code} {r.text[:120]})")
+        H = r.json()
+        ids = [j["job_id"] for j in H["jobs"]]
+        check(ids == ["48180", "48170", "48160_2", "48150", "48100"], f"newest first, no steps: {ids}")
+        J = {j["job_id"]: j for j in H["jobs"]}
+        check(J["48100"]["name"] == "md|equil" and J["48100"]["node_count"] == 2 and J["48100"]["cpus"] == 16,
+              "pipe in name survives, counts are ints")
+        c2 = J["48160_2"]
+        check(c2["state"] == "CANCELLED" and c2["state_detail"] == "by 1001" and c2["exit_signal"] == 15,
+              "'CANCELLED by 1001' split, signal 15")
+        check(J["48150"]["state"] == "FAILED" and J["48150"]["exit_status"] == 1, "failed job exit status 1")
+        check([j["job_id"] for j in c.get("/api/v1/jobs/history?state=failed", headers=AUTH).json()["jobs"]]
+              == ["48150"], "state filter")
+        check(len(c.get("/api/v1/jobs/history?user=ravi", headers=AUTH).json()["jobs"]) == 3, "user filter")
+        r = c.get("/api/v1/jobs/history?limit=2", headers=AUTH).json()
+        check(len(r["jobs"]) == 2 and r["truncated"] is True, "limit + truncated flag")
+        check(c.get("/api/v1/jobs/history?state=BOGUS", headers=AUTH).status_code == 400, "bad state -> 400")
+        check(c.get("/api/v1/jobs/history?user=a%3Bid", headers=AUTH).status_code == 400, "bad user -> 400")
+        check(c.get("/api/v1/jobs/history?days=0", headers=AUTH).status_code == 422, "days out of range -> 422")
+        check(c.get("/api/v1/jobs/history").status_code == 401, "history needs the token")
+
+        print("\n[job detail]")
+        r = c.get("/api/v1/jobs/48100", headers=AUTH)
+        D = r.json()
+        check(r.status_code == 200 and [s["step"] for s in D["steps"]] == ["batch", "0"],
+              f"detail with steps {r.status_code}")
+        check(D["max_rss_mb"] == 2560.0 and D["steps"][0]["max_rss_mb"] == 1791.5,
+              f"peak memory from steps ({D['max_rss_mb']}, {D['steps'][0]['max_rss_mb']})")
+        check(D["work_dir"].endswith("/home/ravi/md") and D["time_limit"] == "04:00:00"
+              and D["total_cpu"] == "23:10:00", "work dir, time limit, CPU time")
+        check(c.get("/api/v1/jobs/99999", headers=AUTH).status_code == 404, "unknown job -> 404")
+        check(c.get("/api/v1/jobs/48100%3Bid", headers=AUTH).status_code == 400, "injection id -> 400")
+        check(c.get("/api/v1/jobs/48219_%5B1-4%5D", headers=AUTH).status_code == 400, "array range -> 400")
+
+        print("\n[job output]")
+        open(f"{WORK}/actions.log", "w").close()
+        r = c.get("/api/v1/jobs/48100/output", headers=AUTH)
+        O = r.json()
+        check(r.status_code == 200 and O["text"] == "step 1 ok\nstep 2 ok\nDone.\n"
+              and O["path"].endswith("/home/ravi/md/slurm-48100.out") and O["truncated"] is False,
+              f"default slurm-%j.out in WorkDir ({r.status_code} {r.text[:100]})")
+        check("runuser ravi" in open(f"{WORK}/actions.log").read(), "read as the job owner, not root")
+        O = c.get("/api/v1/jobs/48150/output?stream=out", headers=AUTH).json()
+        check(O.get("path", "").endswith("/srv/projects/ananya/cfd-48150.log") and "residual" in O["text"],
+              "PATH_MAP rewrites /projects to mgmt01's path")
+        O = c.get("/api/v1/jobs/48150/output?stream=err", headers=AUTH).json()
+        check("mesh not found" in O.get("text", ""), "separate stderr file")
+        O = c.get("/api/v1/jobs/48160_2/output", headers=AUTH).json()
+        check(O.get("path", "").endswith("/scan/scan-48160_002.out"), f"%x-%A_%3a expanded: {O.get('path')}")
+        O = c.get("/api/v1/jobs/48160_2/output?max_kb=1", headers=AUTH).json()
+        check(O["truncated"] is True and len(O["text"]) == 1024 and O["text"].endswith("TAIL")
+              and O["size"] == 5004, "max_kb keeps the tail, flags truncation")
+        r = c.get("/api/v1/jobs/48170/output", headers=AUTH)
+        check(r.status_code == 502 and "system account" in r.json()["detail"],
+              "root-owned job (--output=/etc/shadow) refused")
+        r = c.get("/api/v1/jobs/48180/output", headers=AUTH)
+        check(r.status_code == 502 and "cannot read" in r.json()["detail"], "node-local file -> clear 502")
+        check(c.get("/api/v1/jobs/48100/output?stream=log", headers=AUTH).status_code == 400, "bad stream -> 400")
+        check(c.get("/api/v1/jobs/48100/output?max_kb=5000", headers=AUTH).status_code == 422, "max_kb capped")
+
         print("\n[partial failures]")
         open(f"{WORK}/snmp-down", "w").close()
         time.sleep(0.5)
@@ -331,7 +405,11 @@ def main():
                        (["drain", "mgmt01"], "not listed"),
                        (["cancel", "1;id"], "invalid job id"),
                        (["cancel", "$(id)"], "invalid job id"),
-                       (["format", "node01"], "usage")):
+                       (["format", "node01"], "usage"),
+                       (["output", "48100;id", "out", "4096"], "invalid job id"),
+                       (["output", "48100", "../x", "4096"], "stream must be"),
+                       (["output", "48100", "out", "99999999"], "invalid size"),
+                       (["output", "48100", "out", "10"], "invalid size")):
         p = subprocess.run([w, *args], capture_output=True, text=True, env=env)
         check(p.returncode == 2 and want in p.stderr, f"wrapper rejects {args}")
     with open(f"{WORK}/action.conf", "w") as fh:

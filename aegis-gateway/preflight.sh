@@ -66,6 +66,19 @@ if command -v sinfo >/dev/null; then
     fi
 fi
 systemctl is-active --quiet munge 2>/dev/null && ok "munge running" || note "munge not active on this host"
+if command -v sacct >/dev/null; then
+    out="$(sacct --noheader --parsable2 --allusers --allocations --starttime now-7days \
+           --format=JobID,StdOut 2>&1)"
+    if [[ $? -eq 0 ]]; then
+        ok "sacct (job history): $(grep -c . <<<"$out") job(s) in the last 7 days"
+    elif grep -q 'StdOut' <<<"$out"; then
+        note "sacct works but has no StdOut field (Slurm too old) - History works, Output does not"
+    else
+        note "sacct failed - History tab will be empty: ${out:0:120}"
+    fi
+else
+    note "sacct not on PATH - History tab needs Slurm accounting (slurmdbd)"
+fi
 grep -qiE '^\s*PrivateData=.*jobs' /etc/slurm/slurm.conf 2>/dev/null &&
     note "PrivateData=jobs set - the aegis user will only see its own jobs in squeue"
 

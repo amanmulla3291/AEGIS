@@ -3,6 +3,16 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _state
 args = sys.argv[1:]
+if args[:2] == ["show", "hostnames"]:
+    import re
+    m = re.match(r"^(\w+?)\[(\d+)-(\d+)\]$", args[2])
+    if m:
+        w = len(m.group(2))
+        for i in range(int(m.group(2)), int(m.group(3)) + 1):
+            print(f"{m.group(1)}{i:0{w}d}")
+    else:
+        print(args[2])
+    sys.exit(0)
 if args[:1] == ["ping"]:
     print("Slurmctld(primary) at mgmt01 is UP")
     sys.exit(0)

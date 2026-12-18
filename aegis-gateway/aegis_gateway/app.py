@@ -2,16 +2,18 @@
 import asyncio
 import hmac
 import logging
+import re
 import socket
 import time
 from contextlib import asynccontextmanager
 from typing import Dict, List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from . import __version__, slurm
-from .actions import JOB_ID_RE, clean_reason, run_privileged, send_wol
+from .slurm import HISTORY_STATES
+from .actions import JOB_ID_RE, SINGLE_JOB_RE, clean_reason, read_output, run_privileged, send_wol
 from .config import Config, NodeCfg
 from .head import head_metrics
 from .netdata import NetdataClient
@@ -190,6 +192,47 @@ def create_app(cfg: Config) -> FastAPI:
         log.info("action wol %s (%s) by %s -> ok", name, node.mac, caller(request))
         dash.invalidate()
         return {"ok": True, "message": f"Magic packet sent to {name}", "node": name}
+
+    USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
+
+    @app.get("/api/v1/jobs/history", dependencies=[Depends(require_token)])
+    async def history(days: int = Query(7, ge=1, le=90), state: Optional[str] = None,
+                      user: Optional[str] = None, limit: int = Query(300, ge=1, le=1000)):
+        state = state.upper() if state else None
+        if state and state not in HISTORY_STATES:
+            raise HTTPException(400, f"state must be one of {', '.join(HISTORY_STATES)}")
+        if user and not USER_RE.match(user):
+            raise HTTPException(400, "invalid user name")
+        jobs, err, truncated = await slurm.collect_history(cfg, days, state, user, limit)
+        if jobs is None:
+            raise HTTPException(502, f"sacct: {err}")
+        return {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "days": days,
+                "truncated": truncated, "jobs": jobs}
+
+    @app.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
+    async def job_detail(job_id: str):
+        if not SINGLE_JOB_RE.match(job_id):
+            raise HTTPException(400, f"{job_id!r} is not a single Slurm job id")
+        job, err = await slurm.collect_detail(cfg, job_id)
+        if err:
+            raise HTTPException(502, f"sacct: {err}")
+        if job is None:
+            raise HTTPException(404, f"Job {job_id} not found in Slurm accounting")
+        return job
+
+    @app.get("/api/v1/jobs/{job_id}/output", dependencies=[Depends(require_token)])
+    async def job_output(job_id: str, request: Request, stream: str = "out",
+                         max_kb: int = Query(256, ge=1, le=1024)):
+        if not SINGLE_JOB_RE.match(job_id):
+            raise HTTPException(400, f"{job_id!r} is not a single Slurm job id")
+        if stream not in ("out", "err"):
+            raise HTTPException(400, "stream must be out or err")
+        ok, result = await read_output(cfg, job_id, stream, max_kb * 1024)
+        log.info("output %s %s by %s -> %s", job_id, stream, caller(request),
+                 result.get("path") if ok else "FAILED " + result["detail"])
+        if not ok:
+            raise HTTPException(502, result["detail"])
+        return result
 
     @app.delete("/api/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
     async def cancel(job_id: str, request: Request):

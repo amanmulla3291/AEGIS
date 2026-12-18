@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Fake sacct: answers the --format/--jobs/--state/--user queries AEGIS makes."""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _state
+args = sys.argv[1:]
+def opt(name):
+    for a in args:
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return args[args.index(name) + 1] if name in args else None
+fields = opt("--format").split(",")
+sep = opt("--delimiter") or "|"
+assert "--noheader" in args and "--parsable2" in args, args
+work = os.environ.get("AEGIS_FAKE_WORK", "/tmp")
+rows = _state.load()["history"]
+known = set(rows[0])
+bad = [f for f in fields if f not in known]
+if bad:
+    sys.exit(f"sacct: error: Invalid field requested: \"{bad[0]}\"")
+jobs = opt("--jobs")
+if jobs:
+    rows = [r for r in rows if r["JobID"] == jobs or r["JobID"].startswith(jobs + ".")]
+else:
+    assert "--allusers" in args and "--starttime" in args, args
+if "--allocations" in args:
+    rows = [r for r in rows if "." not in r["JobID"]]
+codes = {"CD": "COMPLETED", "F": "FAILED", "CA": "CANCELLED", "TO": "TIMEOUT", "OOM": "OUT_OF_MEMORY"}
+if opt("--state"):
+    rows = [r for r in rows if r["State"].split()[0] == codes[opt("--state")]]
+if opt("--user"):
+    rows = [r for r in rows if r["User"] == opt("--user")]
+for r in rows:
+    print(sep.join(str(r[f]).replace("{WORK}", work) for f in fields))

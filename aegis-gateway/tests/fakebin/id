@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake id -u -- <user>: cluster users get 1001+, root and system accounts below 1000.
+case "$3" in
+  root) echo 0 ;; ravi) echo 1001 ;; ananya) echo 1002 ;;
+  *) echo "id: '$3': no such user" >&2; exit 1 ;;
+esac

@@ -182,6 +182,28 @@ Every action is logged with the tailnet user who made it (via `tailscale serve`)
 | Fabric banner "SNMP: Timeout" | Community, switch ACL, or `switch.host`; ports show the last good read meanwhile |
 | Wake does nothing | WoL off in BIOS/NIC, wrong MAC, or wrong `wol.broadcast` for the LAN |
 
+## Job history and output
+
+The app's History view uses three read-only endpoints (see `docs/API_CONTRACT.md`):
+`/api/v1/jobs/history`, `/api/v1/jobs/{id}` and `/api/v1/jobs/{id}/output`. They need
+Slurm accounting (slurmdbd); preflight reports whether `sacct` answers.
+
+**Output files.** The gateway never chooses a path. `aegis-action output` asks `sacct`
+for the job's owner, `WorkDir` and `StdOut`/`StdErr`, expands the sbatch patterns
+(`%j %A %a %u %x %N`), and reads the last 256 KiB **as the job's owner** with `runuser`.
+Jobs owned by root or other system accounts (uid < 1000) are refused. Files on a
+node's local disk are not visible from mgmt01 and show as "cannot read".
+
+If the nodes mount shared storage at a different path from mgmt01 (for example
+`/projects` on the nodes is `/srv/projects` on mgmt01), map it in
+`/etc/aegis/action.conf`:
+
+```
+PATH_MAP=/projects:/srv/projects
+```
+
+Each output read is logged with the caller's tailnet login (`aegisctl logs`).
+
 ## What runs with which rights
 
 - `aegis-gateway` runs as the unprivileged `aegis` user and only reads: sinfo,

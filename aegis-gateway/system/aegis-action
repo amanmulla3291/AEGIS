@@ -6,6 +6,10 @@
 #   aegis-action resume <node>
 #   aegis-action reboot <node>
 #   aegis-action cancel <job_id>
+#   aegis-action output <job_id> <out|err> <max_bytes>
+#       Prints 'path<TAB>size', then the file's last max_bytes bytes. The path comes
+#       from Slurm accounting, never from the caller, and the file is read AS THE
+#       JOB'S OWNER (runuser), so this can only show what that user could read.
 #
 # Every argument is validated here, independently of the gateway, so a
 # compromised gateway still cannot run arbitrary scontrol/ssh as root.
@@ -17,8 +21,10 @@ set -euo pipefail
 #   REBOOT_METHOD=ssh          # ssh      -> root@node 'systemctl --no-block reboot' (immediate)
 #                              # scontrol -> scontrol reboot (needs RebootProgram in slurm.conf;
 #                              #             waits for the node to go idle)
+#   PATH_MAP=/projects:/srv/projects   # job paths as the nodes see them : as mgmt01 sees them
 SLURM_BIN=""
 REBOOT_METHOD="ssh"
+PATH_MAP=""
 CONF_FILE="/etc/aegis/action.conf"
 ALLOW_FILE="/etc/aegis/action-nodes"
 
@@ -28,11 +34,17 @@ if [[ -f "$CONF_FILE" ]]; then
         case "$key" in
             SLURM_BIN)     SLURM_BIN="$value" ;;
             REBOOT_METHOD) REBOOT_METHOD="$value" ;;
+            PATH_MAP)      PATH_MAP="$value" ;;
         esac
-    done < <(grep -E '^(SLURM_BIN|REBOOT_METHOD)=' "$CONF_FILE" || true)
+    done < <(grep -E '^(SLURM_BIN|REBOOT_METHOD|PATH_MAP)=' "$CONF_FILE" || true)
 fi
 [[ "$REBOOT_METHOD" == "ssh" || "$REBOOT_METHOD" == "scontrol" ]] || REBOOT_METHOD="ssh"
 [[ -z "$SLURM_BIN" || "$SLURM_BIN" =~ ^/[A-Za-z0-9._/-]+$ ]] || SLURM_BIN=""
+MAP_RE='^/[A-Za-z0-9._/-]+:/[A-Za-z0-9._/-]+$'
+map_ok=1
+IFS=',' read -r -a PATH_MAPS <<<"$PATH_MAP"
+for m in "${PATH_MAPS[@]}"; do [[ "$m" =~ $MAP_RE ]] || map_ok=0; done
+(( map_ok )) || PATH_MAPS=()
 
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [[ -n "$SLURM_BIN" ]] && PATH="$SLURM_BIN:$PATH"
@@ -55,8 +67,15 @@ case "$action" in
     cancel)
         [[ "$target" =~ $JOB_RE ]] || die "invalid job id"
         ;;
+    output)
+        [[ "$target" =~ ^[0-9]+(_[0-9]+)?$ ]] || die "invalid job id"
+        stream="${3:-}"
+        [[ "$stream" == "out" || "$stream" == "err" ]] || die "stream must be out or err"
+        max="${4:-}"
+        [[ "$max" =~ ^[0-9]{1,7}$ ]] && (( 10#$max >= 1024 && 10#$max <= 1048576 )) || die "invalid size"
+        ;;
     *)
-        die "usage: aegis-action {drain|resume|reboot} <node> [reason] | cancel <job_id>"
+        die "usage: aegis-action {drain|resume|reboot} <node> [reason] | cancel <job_id> | output <job_id> <out|err> <bytes>"
         ;;
 esac
 
@@ -80,5 +99,60 @@ case "$action" in
         ;;
     cancel)
         exec scancel -- "$target"
+        ;;
+    output)
+        sep=$'\x1f'
+        rec="$(sacct --noheader --parsable2 --delimiter="$sep" --allocations --jobs "$target" \
+               --format=JobIDRaw,User,WorkDir,StdOut,StdErr,NodeList,JobName 2>&1)" \
+            || die "sacct: ${rec:0:200}"
+        rec="${rec%%$'\n'*}"
+        [[ -n "$rec" ]] || die "job $target not found in Slurm accounting"
+        IFS="$sep" read -r raw user workdir sout serr nodelist jobname <<<"$rec"
+        [[ "$raw" =~ ^[0-9]+$ ]] || die "unexpected sacct output"
+        [[ "$user" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || die "unexpected job owner"
+        uid="$(id -u -- "$user" 2>/dev/null)" || die "unknown user $user on mgmt01"
+        (( uid >= 1000 )) || die "refusing to read files of system account $user"
+
+        if [[ "$target" == *_* ]]; then arr_id="${target%_*}"; arr_task="${target#*_}"
+        else arr_id="$raw"; arr_task="4294967294"; fi
+        first_node=""
+        if [[ -n "$nodelist" && "$nodelist" != "None assigned" ]]; then
+            first_node="$(scontrol show hostnames "$nodelist" 2>/dev/null | head -n1)" || first_node=""
+        fi
+
+        path="$sout"
+        [[ "$stream" == "err" && -n "$serr" ]] && path="$serr"
+        if [[ -z "$path" ]]; then          # Slurm's default for batch jobs
+            if [[ "$target" == *_* ]]; then path="slurm-%A_%a.out"; else path="slurm-%j.out"; fi
+        fi
+        [[ "$path" == /* ]] || path="$workdir/$path"
+
+        # Expand sbatch filename patterns (%j %A %a %u %x %N %n %t %s %%, with zero-padding).
+        expanded=""; rest="$path"
+        while [[ -n "$rest" ]]; do
+            ch="${rest:0:1}"; rest="${rest:1}"
+            if [[ "$ch" != "%" ]]; then expanded+="$ch"; continue; fi
+            pad=""; while [[ "${rest:0:1}" =~ [0-9] ]]; do pad+="${rest:0:1}"; rest="${rest:1}"; done
+            ch="${rest:0:1}"; rest="${rest:1}"
+            case "$ch" in
+                %) v="%" ;;  A) v="$arr_id" ;;  a) v="$arr_task" ;;  j|J) v="$raw" ;;
+                u) v="$user" ;;  x) v="$jobname" ;;  N) v="$first_node" ;;  n|t) v="0" ;;
+                s) v="batch" ;;  *) v="%$pad$ch" ;;
+            esac
+            if [[ -n "$pad" && "$v" =~ ^[0-9]+$ ]]; then v="$(printf "%0${pad:0:2}d" "$((10#$v))")"; fi
+            expanded+="$v"
+        done
+        path="$expanded"
+        for m in "${PATH_MAPS[@]}"; do      # node path -> mgmt01 path
+            from="${m%%:*}"; to="${m#*:}"
+            if [[ "$path" == "$from" || "$path" == "$from"/* ]]; then path="$to${path#"$from"}"; break; fi
+        done
+        [[ "$path" == /* && "$path" != *[[:cntrl:]]* ]] || die "unusable output path"
+
+        size="$(timeout 10 runuser -u "$user" -- stat -L -c %s -- "$path" 2>/dev/null)" \
+            || die "cannot read $path as $user (not on shared storage, or deleted)"
+        timeout 10 runuser -u "$user" -- test -f "$path" || die "not a regular file: $path"
+        printf '%s\t%s\n' "$path" "$size"
+        exec timeout 15 runuser -u "$user" -- tail -c "$max" -- "$path"
         ;;
 esac
