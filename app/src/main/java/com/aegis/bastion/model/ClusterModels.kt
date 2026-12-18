@@ -120,6 +120,7 @@ enum class NodeState { IDLE, ALLOCATED, MIXED, DRAIN, DOWN, UNKNOWN;
                 s.startsWith("ALLOC") || s.startsWith("COMP") -> ALLOCATED
                 s.startsWith("MIX") -> MIXED
                 s.startsWith("IDLE") || s.startsWith("RESV") || s.startsWith("PLANNED") -> IDLE
+                s == "ONLINE" -> IDLE // gateway's state for hosts Slurm doesn't schedule (login nodes)
                 else -> UNKNOWN
             }
         }

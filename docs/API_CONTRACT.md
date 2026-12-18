@@ -84,7 +84,7 @@ One poll fills all three dashboard tabs.
 
 | Gateway `state` (prefix, case-insensitive) | Pill colour |
 |---|---|
-| `IDLE`, `RESV`, `PLANNED` | green |
+| `IDLE`, `RESV`, `PLANNED`, `ONLINE` (non-Slurm hosts) | green |
 | `ALLOC*`, `COMP*` | blue |
 | `MIX*` | blue |
 | `DRAIN*`, `DRNG`, `DRND` | amber |

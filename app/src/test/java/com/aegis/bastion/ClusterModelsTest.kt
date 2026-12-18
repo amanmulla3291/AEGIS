@@ -52,6 +52,7 @@ class ClusterModelsTest {
         assertEquals(NodeState.ALLOCATED, NodeState.from("ALLOCATED"))
         assertEquals(NodeState.MIXED, NodeState.from("mix"))
         assertEquals(NodeState.UNKNOWN, NodeState.from(null))
+        assertEquals(NodeState.IDLE, NodeState.from("ONLINE"))
 
         assertTrue(ComputeNode(name = "n", state = "idle*").notResponding)
         assertTrue(ComputeNode(name = "n", state = "idle~").poweredDown)
