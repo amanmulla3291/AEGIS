@@ -176,6 +176,7 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
             host = s.host
             port = 22
             hostKeyVerifier = verifier("${s.host}:22", "mgmt01 (${s.host})")
+            hostKeyAlgorithms = preferAndroidVerifiable(hostKeyAlgorithms)
             keepAliveIntervalMs = 30_000L
         })
         mgmtClient = mgmt
@@ -206,7 +207,7 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
                 hostKeyVerifier = verifier("${s.switchHost}:22", "switch (${s.switchHost})")
                 // DGS-1250 firmware speaks only SHA-1-era algorithms; allow them for this hop only.
                 kexAlgorithms = "$kexAlgorithms,diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1,diffie-hellman-group1-sha1"
-                hostKeyAlgorithms = "$hostKeyAlgorithms,ssh-rsa"
+                hostKeyAlgorithms = preferAndroidVerifiable(hostKeyAlgorithms) + ",ssh-rsa"
                 encryptionAlgorithms = "$encryptionAlgorithms,aes128-cbc,aes256-cbc,3des-cbc"
                 macAlgorithms = "$macAlgorithms,hmac-sha1"
             })
@@ -239,6 +240,20 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
         startIo(sess, emu)
         val title = if (s.target == ConsoleTarget.SWITCH) "${s.switchUser}@switch" else "${s.user}@mgmt01"
         _state.update { it.copy(status = ConsoleStatus.Connected, emulator = emu, title = title) }
+    }
+
+    /**
+     * Android's platform crypto verifies ECDSA and RSA signatures but not sshlib's
+     * Ed25519 keys ("No installed provider supports this key"). Ask servers for
+     * those host-key types first; Ed25519 stays last as a fallback.
+     */
+    private fun preferAndroidVerifiable(defaults: String): String {
+        val offered = defaults.split(',').filter { it.isNotBlank() }
+        val first = listOf(
+            "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+            "rsa-sha2-512", "rsa-sha2-256",
+        ).filter { it in offered }
+        return (first + offered.filterNot { it in first }).joinToString(",")
     }
 
     private fun verifier(hostPort: String, label: String) = hostKeys.verifier(
