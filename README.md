@@ -105,6 +105,19 @@ Tap a job for its record and steps (CPU time, memory peak, exit codes, work dir)
 then **Output** or **Errors** for the end of its `.out`/`.err` file (64 KB, or the last
 256 KB on request). History is loaded on demand, never polled.
 
+**Console.** An interactive SSH terminal (ConnectBot's libvterm-based `termlib`)
+with a Termux-style key row: `ESC / - HOME ↑ END PGUP` and `⇥ CTRL ALT ← ↓ → PGDN`.
+CTRL/ALT apply to the next key on tap and lock on long-press.
+- **mgmt01**: direct SSH over Tailscale to port 22. The phone signs in with an
+  ECDSA P-256 key created in the Android Keystore (it never leaves the phone);
+  copy its public key from the Console tab into `~/.ssh/authorized_keys` once.
+- **Switch**: a second SSH connection tunnelled inside the mgmt01 one to
+  `10.10.10.254:22` (the switch only accepts SSH from 10.10.10.1). SHA-1-era
+  algorithms are enabled for that hop only; the switch password is asked each
+  time and never stored.
+- Host keys are trusted on first use after showing their SHA-256 fingerprint,
+  then pinned: a changed key is refused.
+
 **Fabric.** Mapped switch ports with an accent rail for health, link state,
 negotiated speed, and an amber `↓10G` badge when a link is up but below its
 `expected_mbps` — the 10G-at-1G case. `reachable: false` draws a warning banner

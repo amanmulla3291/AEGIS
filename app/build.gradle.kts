@@ -54,6 +54,8 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += "/META-INF/{INDEX.LIST,DEPENDENCIES,LICENSE.md,NOTICE.md}"
+        resources.excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
     }
 }
 
@@ -86,6 +88,13 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.tink.android)
+
+    // Console: libvterm terminal (Compose) and SSH client, both Apache-2.0 from ConnectBot.
+    implementation(libs.connectbot.termlib)
+    implementation(libs.connectbot.sshlib) {
+        // sshlib uses the JVM Tink; the app already ships tink-android (same API, Android build).
+        exclude(group = "com.google.crypto.tink", module = "tink")
+    }
 
     testImplementation(libs.junit)
 }

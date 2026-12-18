@@ -10,7 +10,9 @@ okhttp = "4.12.0"
 serialization = "1.9.0"
 retrofitSerialization = "1.0.0"
 datastore = "1.1.7"
-tink = "1.18.0"
+tink = "1.24.0"
+termlib = "0.4.0"
+sshlib = "0.6.13"
 junit = "4.13.2"
 
 [libraries]
@@ -34,6 +36,8 @@ okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor",
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+connectbot-termlib = { group = "org.connectbot", name = "termlib", version.ref = "termlib" }
+connectbot-sshlib = { group = "org.connectbot.sshlib", name = "sshlib", version.ref = "sshlib" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

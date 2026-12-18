@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Refresh
@@ -56,6 +57,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aegis.bastion.console.ConsoleViewModel
+import com.aegis.bastion.ui.screens.ConsoleScreen
 import com.aegis.bastion.ui.screens.HistoryScreen
 import com.aegis.bastion.ui.screens.JobsScreen
 import com.aegis.bastion.ui.screens.NodesScreen
@@ -81,6 +84,7 @@ private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
     NODES(R.string.tab_nodes, Icons.Outlined.Dns),
     JOBS(R.string.tab_jobs, Icons.Outlined.Terminal),
     FABRIC(R.string.tab_switch, Icons.Outlined.SettingsEthernet),
+    CONSOLE(R.string.tab_console, Icons.Outlined.Code),
     LINK(R.string.tab_settings, Icons.Outlined.Hub),
 }
 
@@ -89,6 +93,7 @@ private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
 fun AegisRoot(
     viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory),
     historyViewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
+    consoleViewModel: ConsoleViewModel = viewModel(factory = ConsoleViewModel.Factory),
 ) {
 
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -97,6 +102,13 @@ fun AegisRoot(
     val jobs by viewModel.filteredJobs.collectAsStateWithLifecycle()
     val history by historyViewModel.state.collectAsStateWithLifecycle()
     var queueShowsHistory by rememberSaveable { mutableStateOf(false) }
+    val console by consoleViewModel.state.collectAsStateWithLifecycle()
+
+    // mgmt01's SSH address defaults to the gateway's host (same Tailscale name).
+    LaunchedEffect(settings?.normalizedBaseUrl) {
+        val host = settings?.normalizedBaseUrl?.let { runCatching { java.net.URI(it).host }.getOrNull() }
+        consoleViewModel.suggestHost(host)
+    }
 
     var tab by rememberSaveable { mutableStateOf(AegisTab.NODES) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -251,6 +263,8 @@ fun AegisRoot(
                     fabric = state.snapshot?.switchFabric,
                     hasLoadedOnce = state.hasLoadedOnce,
                 )
+
+                AegisTab.CONSOLE -> ConsoleScreen(state = console, vm = consoleViewModel)
 
                 AegisTab.LINK -> SettingsScreen(
                     settings = settings,
