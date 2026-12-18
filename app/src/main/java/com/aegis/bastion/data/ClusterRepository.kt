@@ -3,6 +3,9 @@ package com.aegis.bastion.data
 import com.aegis.bastion.model.ActionResponse
 import com.aegis.bastion.model.DashboardResponse
 import com.aegis.bastion.model.DrainRequest
+import com.aegis.bastion.model.HistoryResponse
+import com.aegis.bastion.model.JobDetail
+import com.aegis.bastion.model.JobOutput
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,7 +56,13 @@ class ClusterRepository {
         .addInterceptor(authInterceptor)
         .build()
 
-    private data class Wired(val baseUrl: String, val api: ClusterApi)
+    /** sacct over weeks of jobs, or a 256 KB output file, can take longer than a poll. */
+    private val slowClient: OkHttpClient = httpClient.newBuilder()
+        .readTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private data class Wired(val baseUrl: String, val api: ClusterApi, val slowApi: ClusterApi)
 
     @Volatile private var wired: Wired? = null
     @Volatile private var configError: String? = null
@@ -69,14 +78,15 @@ class ClusterRepository {
             return
         }
         runCatching {
-            Retrofit.Builder()
+            fun build(client: OkHttpClient): ClusterApi = Retrofit.Builder()
                 .baseUrl(base)
-                .client(httpClient)
+                .client(client)
                 .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
                 .build()
                 .create(ClusterApi::class.java)
-        }.onSuccess {
-            wired = Wired(base, it)
+            build(httpClient) to build(slowClient)
+        }.onSuccess { (api, slowApi) ->
+            wired = Wired(base, api, slowApi)
             configError = null
         }.onFailure {
             wired = null
@@ -84,8 +94,12 @@ class ClusterRepository {
         }
     }
 
-    private suspend fun <T> call(block: suspend (ClusterApi) -> Response<T>): ApiResult<T> {
-        val api = wired?.api ?: return ApiResult.ConfigError(configError ?: "Not configured")
+    private suspend fun <T> call(
+        slow: Boolean = false,
+        block: suspend (ClusterApi) -> Response<T>,
+    ): ApiResult<T> {
+        val w = wired ?: return ApiResult.ConfigError(configError ?: "Not configured")
+        val api = if (slow) w.slowApi else w.api
         return withContext(Dispatchers.IO) {
             try {
                 val response = block(api)
@@ -103,7 +117,10 @@ class ClusterRepository {
                     )
                 }
             } catch (e: SocketTimeoutException) {
-                ApiResult.NetworkError("Timed out after 5s - is mgmt01 up on the tailnet?")
+                ApiResult.NetworkError(
+                    if (slow) "Timed out after 25s - sacct may be slow; try fewer days"
+                    else "Timed out after 5s - is mgmt01 up on the tailnet?"
+                )
             } catch (e: UnknownHostException) {
                 ApiResult.NetworkError("Host not found - check MagicDNS or use the 100.x address")
             } catch (e: SSLException) {
@@ -128,6 +145,15 @@ class ClusterRepository {
     suspend fun wake(node: String): ApiResult<ActionResponse> = call { it.wol(node) }
 
     suspend fun cancelJob(jobId: String): ApiResult<ActionResponse> = call { it.cancelJob(jobId) }
+
+    suspend fun history(days: Int, state: String?, user: String?, limit: Int = 300): ApiResult<HistoryResponse> =
+        call(slow = true) { it.history(days, state, user, limit) }
+
+    suspend fun jobDetail(jobId: String): ApiResult<JobDetail> =
+        call(slow = true) { it.jobDetail(jobId) }
+
+    suspend fun jobOutput(jobId: String, stream: String, maxKb: Int): ApiResult<JobOutput> =
+        call(slow = true) { it.jobOutput(jobId, stream, maxKb) }
 
     /** Settings "Test connection": one request, report status verbatim. */
     suspend fun testConnection(settings: ConnectionSettings): ApiResult<DashboardResponse> {

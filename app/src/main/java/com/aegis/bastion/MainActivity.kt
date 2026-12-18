@@ -16,7 +16,10 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Badge
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aegis.bastion.ui.screens.HistoryScreen
 import com.aegis.bastion.ui.screens.JobsScreen
 import com.aegis.bastion.ui.screens.NodesScreen
 import com.aegis.bastion.ui.screens.SettingsScreen
@@ -61,6 +65,7 @@ import com.aegis.bastion.ui.theme.AegisGreen
 import com.aegis.bastion.ui.theme.AegisRed
 import com.aegis.bastion.ui.theme.AegisTheme
 import com.aegis.bastion.viewmodel.ClusterViewModel
+import com.aegis.bastion.viewmodel.HistoryViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,12 +86,17 @@ private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AegisRoot(viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory)) {
+fun AegisRoot(
+    viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory),
+    historyViewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
+) {
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val jobFilter by viewModel.jobFilter.collectAsStateWithLifecycle()
     val jobs by viewModel.filteredJobs.collectAsStateWithLifecycle()
+    val history by historyViewModel.state.collectAsStateWithLifecycle()
+    var queueShowsHistory by rememberSaveable { mutableStateOf(false) }
 
     var tab by rememberSaveable { mutableStateOf(AegisTab.NODES) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -190,16 +200,52 @@ fun AegisRoot(viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel
                     onWake = viewModel::wake,
                 )
 
-                AegisTab.JOBS -> JobsScreen(
-                    jobs = jobs,
-                    filter = jobFilter,
-                    hasLoadedOnce = state.hasLoadedOnce,
-                    busyJobId = state.actionInFlight
-                        ?.takeIf { it.startsWith("cancel:") }
-                        ?.removePrefix("cancel:"),
-                    onFilterChange = viewModel::setJobFilter,
-                    onCancelJob = viewModel::cancelJob,
-                )
+                AegisTab.JOBS -> Column(Modifier.fillMaxSize()) {
+                    // The job list and the job detail hide this switch so Back is unambiguous.
+                    if (!queueShowsHistory || history.selectedJobId == null) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = !queueShowsHistory,
+                                onClick = { queueShowsHistory = false },
+                                label = { Text("Live", fontSize = 13.sp) },
+                            )
+                            FilterChip(
+                                selected = queueShowsHistory,
+                                onClick = { queueShowsHistory = true },
+                                label = { Text("History", fontSize = 13.sp) },
+                            )
+                        }
+                    }
+                    if (queueShowsHistory) {
+                        LaunchedEffect(Unit) { historyViewModel.loadIfNeeded() }
+                        HistoryScreen(
+                            state = history,
+                            onRefresh = historyViewModel::refresh,
+                            onDays = historyViewModel::setDays,
+                            onStateFilter = historyViewModel::setStateFilter,
+                            onOpenJob = historyViewModel::openJob,
+                            onCloseJob = historyViewModel::closeJob,
+                            onOpenOutput = historyViewModel::openOutput,
+                            onCloseOutput = historyViewModel::closeOutput,
+                        )
+                    } else {
+                        JobsScreen(
+                            jobs = jobs,
+                            filter = jobFilter,
+                            hasLoadedOnce = state.hasLoadedOnce,
+                            busyJobId = state.actionInFlight
+                                ?.takeIf { it.startsWith("cancel:") }
+                                ?.removePrefix("cancel:"),
+                            onFilterChange = viewModel::setJobFilter,
+                            onCancelJob = viewModel::cancelJob,
+                        )
+                    }
+                }
 
                 AegisTab.FABRIC -> SwitchScreen(
                     fabric = state.snapshot?.switchFabric,

@@ -98,6 +98,13 @@ partition, state, runtime and assigned nodes (pending jobs show the Slurm reason
 in their place). Cancel is confirmed with the job's id, name and owner spelled
 out. The tab icon carries a live badge of running + pending jobs.
 
+**Queue → History.** A **Live | History** switch at the top of the Queue tab.
+History lists finished jobs from Slurm accounting (`sacct`) for the last 24h, 7 or
+30 days, filtered by outcome (failed, completed, cancelled, timeout, out of memory).
+Tap a job for its record and steps (CPU time, memory peak, exit codes, work dir),
+then **Output** or **Errors** for the end of its `.out`/`.err` file (64 KB, or the last
+256 KB on request). History is loaded on demand, never polled.
+
 **Fabric.** Mapped switch ports with an accent rail for health, link state,
 negotiated speed, and an amber `↓10G` badge when a link is up but below its
 `expected_mbps` — the 10G-at-1G case. `reachable: false` draws a warning banner
