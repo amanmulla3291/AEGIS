@@ -18,6 +18,8 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Badge
 import androidx.compose.material3.FilterChip
@@ -57,6 +59,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aegis.bastion.console.ConsoleStatus
 import com.aegis.bastion.console.ConsoleViewModel
 import com.aegis.bastion.ui.screens.ConsoleScreen
 import com.aegis.bastion.ui.screens.HistoryScreen
@@ -88,7 +91,7 @@ private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
     LINK(R.string.tab_settings, Icons.Outlined.Hub),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AegisRoot(
     viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory),
@@ -131,11 +134,14 @@ fun AegisRoot(
         }
     }
 
+    // A live console gets the whole height; its own header shows target and Disconnect.
+    val consoleFullScreen = tab == AegisTab.CONSOLE && console.status == ConsoleStatus.Connected
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            if (!consoleFullScreen) TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
@@ -202,6 +208,9 @@ fun AegisRoot(
             Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                // Screens that add imePadding() then only add the part of the keyboard
+                // that is not already covered by the tab bar (no gap above the keyboard).
+                .consumeWindowInsets(innerPadding)
         ) {
             when (tab) {
                 AegisTab.NODES -> NodesScreen(

@@ -59,7 +59,12 @@ data class ConsoleUiState(
     val title: String? = null,
     val keyLine: String? = null,
     val keyFingerprint: String? = null,
+    val fontSizeSp: Float = DEFAULT_FONT_SP,
 )
+
+const val DEFAULT_FONT_SP = 12f
+const val MIN_FONT_SP = 6f
+const val MAX_FONT_SP = 30f
 
 /** The switch only accepts SSH from 10.10.10.1 (ACL MGMT-ONLY), so it is reached through mgmt01. */
 const val SWITCH_IP = "10.10.10.254"
@@ -81,6 +86,7 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
             host = prefs.getString("host", "").orEmpty(),
             user = prefs.getString("user", "hpcadmin").orEmpty(),
             switchUser = prefs.getString("switch_user", "admin").orEmpty(),
+            fontSizeSp = prefs.getFloat("font_sp", DEFAULT_FONT_SP),
         )
     )
     val state: StateFlow<ConsoleUiState> = _state.asStateFlow()
@@ -107,6 +113,17 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
     fun setHost(v: String) { _state.update { it.copy(host = v.trim()) }; prefs.edit().putString("host", v.trim()).apply() }
     fun setUser(v: String) { _state.update { it.copy(user = v.trim()) }; prefs.edit().putString("user", v.trim()).apply() }
     fun setSwitchUser(v: String) { _state.update { it.copy(switchUser = v.trim()) }; prefs.edit().putString("switch_user", v.trim()).apply() }
+
+    /** Pinch (factor) or A-/A+ (step) change the real font size; the terminal re-fits and tells the server. */
+    fun scaleFont(factor: Float) = setFont(_state.value.fontSizeSp * factor)
+    fun stepFont(deltaSp: Float) = setFont(_state.value.fontSizeSp + deltaSp)
+
+    private fun setFont(sp: Float) {
+        val v = (Math.round(sp.coerceIn(MIN_FONT_SP, MAX_FONT_SP) * 2f) / 2f)
+        if (v == _state.value.fontSizeSp) return
+        _state.update { it.copy(fontSizeSp = v) }
+        prefs.edit().putFloat("font_sp", v).apply()
+    }
 
     fun loadPhoneKey() {
         viewModelScope.launch {

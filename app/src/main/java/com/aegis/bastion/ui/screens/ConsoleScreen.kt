@@ -4,6 +4,8 @@ import android.content.ClipData
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
@@ -298,6 +302,8 @@ private fun TerminalView(
                 fontSize = 13.sp,
                 modifier = Modifier.weight(1f),
             )
+            TextButton(onClick = { vm.stepFont(-1f) }) { Text("A−", fontSize = 13.sp) }
+            TextButton(onClick = { vm.stepFont(1f) }) { Text("A+", fontSize = 15.sp) }
             if (connected) {
                 TextButton(onClick = vm::disconnect) { Text("Disconnect") }
             } else {
@@ -312,8 +318,9 @@ private fun TerminalView(
             terminalEmulator = emulator,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            initialFontSize = 12.sp,
+                .fillMaxWidth()
+                .pinchToResizeFont(onPinchEnd = vm::scaleFont),
+            initialFontSize = state.fontSizeSp.sp,
             backgroundColor = ConsoleViewModel.TERMINAL_BG,
             foregroundColor = ConsoleViewModel.TERMINAL_FG,
             keyboardEnabled = connected,
@@ -387,5 +394,26 @@ private fun androidx.compose.foundation.layout.RowScope.KeyCap(
             fontSize = 13.sp,
             fontWeight = if (state == ModState.OFF) FontWeight.Normal else FontWeight.Bold,
         )
+    }
+}
+
+/**
+ * termlib's own pinch is a temporary magnifier that snaps back. Like Termux,
+ * turn a finished pinch into a real font-size change: the terminal re-fits its
+ * rows/columns and the server gets the new window size. Events are observed in
+ * the Initial pass and never consumed, so termlib still scrolls and selects.
+ */
+private fun Modifier.pinchToResizeFont(onPinchEnd: (Float) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        var zoom = 1f
+        var pinched = false
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed } >= 2) {
+                pinched = true
+                zoom *= event.calculateZoom()
+            }
+        } while (event.changes.any { it.pressed })
+        if (pinched && (zoom < 0.95f || zoom > 1.05f)) onPinchEnd(zoom)
     }
 }
