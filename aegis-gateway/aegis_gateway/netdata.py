@@ -163,3 +163,159 @@ class NetdataClient:
             await self._refresh_mirrored()
         results = await asyncio.gather(*(self.node_metrics(n) for n in nodes))
         return {n.name: r for n, r in zip(nodes, results)}
+
+    # ------------------------------------------------------------ alarms, history, SMART
+
+    @property
+    def streaming(self) -> List[str]:
+        return list(self._mirrored)
+
+    async def _node_base(self, node: NodeCfg) -> Optional[str]:
+        """Netdata base URL that answers for this node (parent /host/<child> or direct)."""
+        mode = self.cfg.netdata_mode
+        if mode == "off":
+            return None
+        if mode in ("auto", "parent"):
+            await self._refresh_mirrored()
+            child = self._parent_name(node)
+            if child:
+                return f"{self.cfg.netdata_url}/host/{child}"
+        if mode in ("auto", "direct"):
+            base = f"http://{node.target}:{self.cfg.netdata_direct_port}"
+            if await self._get_json(f"{base}/api/v1/info") is not None:
+                return base
+        return None
+
+    async def alarms(self, nodes: List[NodeCfg], head_name: str) -> List[dict]:
+        """Raised (WARNING/CRITICAL) Netdata alarms on mgmt01 and every node."""
+        async def one(host: str, base: Optional[str]) -> List[dict]:
+            if base is None:
+                return []
+            data = await self._get_json(f"{base}/api/v1/alarms")
+            out = []
+            for key, a in ((data or {}).get("alarms") or {}).items():
+                if not isinstance(a, dict):
+                    continue
+                status = str(a.get("status", "")).upper()
+                if status not in ("WARNING", "CRITICAL"):
+                    continue
+                out.append({
+                    "host": host,
+                    "name": str(a.get("name") or key),
+                    "chart": str(a.get("chart") or ""),
+                    "status": status,
+                    "summary": str(a.get("summary") or a.get("info") or a.get("name") or key)[:200],
+                    "value": str(a.get("value_string") or ""),
+                    "since": a.get("last_status_change"),
+                })
+            return out
+
+        if self.cfg.netdata_mode == "off":
+            return []
+        bases = await asyncio.gather(*(self._node_base(n) for n in nodes))
+        parts = await asyncio.gather(
+            one(head_name, self.cfg.netdata_url),
+            *(one(n.name, b) for n, b in zip(nodes, bases)),
+        )
+        return [a for p in parts for a in p]
+
+    async def _data(self, base: str, chart: str, after_s: int, points: int) -> Optional[dict]:
+        url = (f"{base}/api/v1/data?chart={chart}&after=-{after_s}&points={points}"
+               f"&group=average&format=json&options=seconds,flip,abs")
+        data = await self._get_json(url)
+        if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+            return None
+        return data
+
+    @staticmethod
+    def _series(data: Optional[dict], fn) -> List[list]:
+        """[[t, value], ...] from a /api/v1/data json payload via fn(labels->values dict)."""
+        if not data:
+            return []
+        labels = data.get("labels") or []
+        out = []
+        for row in data["data"]:
+            if not isinstance(row, list) or len(row) != len(labels):
+                continue
+            values = {l: v for l, v in zip(labels[1:], row[1:]) if isinstance(v, (int, float))}
+            v = fn(values)
+            if v is not None:
+                out.append([int(row[0]), round(float(v), 2)])
+        return out
+
+    async def _temp_chart(self, base: str) -> Optional[str]:
+        charts = ((await self._get_json(f"{base}/api/v1/charts")) or {}).get("charts") or {}
+        preferred, others = [], []
+        for cid, c in charts.items():
+            if not isinstance(c, dict):
+                continue
+            context = str(c.get("context") or "").lower()
+            units = str(c.get("units") or "").lower()
+            if ("temp" not in context and "temp" not in cid.lower()) or "alarm" in context:
+                continue
+            if not ("celsius" in units or "°c" in units or units == "c"):
+                continue
+            hay = f"{cid} {context} {c.get('family') or ''}".lower()
+            (preferred if any(h in hay for h in CPU_HINTS) else others).append(cid)
+        pick = sorted(preferred) or sorted(others)
+        return pick[0] if pick else None
+
+    async def history(self, node: NodeCfg, minutes: int, points: int = 120) -> Optional[dict]:
+        base = await self._node_base(node)
+        if base is None:
+            return None
+        after = minutes * 60
+        temp_chart = await self._temp_chart(base)
+        cpu, ram, load, net, temp = await asyncio.gather(
+            self._data(base, "system.cpu", after, points),
+            self._data(base, "system.ram", after, points),
+            self._data(base, "system.load", after, points),
+            self._data(base, "system.net", after, points),
+            self._data(base, temp_chart, after, points) if temp_chart else asyncio.sleep(0, None),
+        )
+
+        def cpu_pct(v):
+            busy = [x for k, x in v.items() if k != "idle"]
+            return min(100.0, sum(busy)) if busy else None
+
+        def ram_pct(v):
+            total = sum(v.values())
+            return 100.0 * v.get("used", 0.0) / total if total else None
+
+        def temp_c(v):
+            vals = [x for k, x in v.items() if not any(s in k.lower() for s in SKIP_DIMS) and -20 < x < 150]
+            return max(vals) if vals else None
+
+        return {
+            "cpu_pct": self._series(cpu, cpu_pct),
+            "ram_pct": self._series(ram, ram_pct),
+            "load": self._series(load, lambda v: v.get("load1")),
+            "net_in_kbps": self._series(net, lambda v: v.get("received")),
+            "net_out_kbps": self._series(net, lambda v: v.get("sent")),
+            "temp_c": self._series(temp, temp_c),
+        }
+
+    async def smart(self, node: NodeCfg) -> List[dict]:
+        """Current smartctl.* values (health, temperature, sector counts) per disk."""
+        base = await self._node_base(node)
+        if base is None:
+            return []
+        data = await self._allmetrics(base) or {}
+        wanted = ("smart_status", "temperature", "reallocated", "pending", "uncorrectable",
+                  "power_on", "media_errors", "percentage_used", "critical_warning")
+        out = []
+        for cid, chart in sorted(data.items()):
+            if not isinstance(chart, dict):
+                continue
+            context = str(chart.get("context") or "")
+            if not context.startswith("smartctl.") or not any(w in context for w in wanted):
+                continue
+            values = {
+                str(d.get("name") or k): d.get("value")
+                for k, d in (chart.get("dimensions") or {}).items()
+                if isinstance(d, dict) and isinstance(d.get("value"), (int, float))
+            }
+            if values:
+                out.append({"chart": cid, "context": context, "family": chart.get("family"),
+                            "units": chart.get("units"), "values": values})
+        return out

@@ -63,3 +63,20 @@ switch:
 
 cache_s: 1           # several phones polling share one collection per second
 log_level: info
+
+# --- Alerts (GET /api/v1/alerts; the app checks every 15 min in the background) ---
+alerts:
+  temp_warn_c: 80          # CPU temperature
+  temp_crit_c: 90
+  disk_warn_pct: 90        # health.disk_paths above this raise a warning
+  failed_jobs_hours: 24    # FAILED/TIMEOUT/OUT_OF_MEMORY/NODE_FAIL jobs this recent; 0 = off
+
+# --- Health checks (GET /api/v1/health), unprivileged on mgmt01 ---
+health:
+  services: [slurmctld, slurmdbd, munge, nfs-server, chronyd, netdata, tailscaled]
+  backup_unit: ""          # e.g. borg-backup.service - its last run must be <= backup_max_age_h old
+  backup_max_age_h: 26
+  disk_paths: ["/", "/srv"]
+
+# Who did what (GET /api/v1/audit). /var/lib/aegis is created by the systemd unit.
+audit_file: /var/lib/aegis/audit.jsonl

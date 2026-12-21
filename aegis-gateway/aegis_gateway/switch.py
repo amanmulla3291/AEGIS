@@ -12,6 +12,15 @@ from .proc import run
 
 OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
 HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
+# Traffic and error counters (64-bit octets from IF-MIB ifXTable).
+COUNTERS = {
+    "in_octets": "1.3.6.1.2.1.31.1.1.1.6",    # ifHCInOctets
+    "out_octets": "1.3.6.1.2.1.31.1.1.1.10",  # ifHCOutOctets
+    "in_errors": "1.3.6.1.2.1.2.2.1.14",      # ifInErrors
+    "out_errors": "1.3.6.1.2.1.2.2.1.20",     # ifOutErrors
+    "in_discards": "1.3.6.1.2.1.2.2.1.13",    # ifInDiscards
+    "out_discards": "1.3.6.1.2.1.2.2.1.19",   # ifOutDiscards
+}
 CHUNK = 20  # varbinds per request; well inside the DGS-1250's PDU limit
 
 
@@ -47,6 +56,7 @@ class SwitchPoller:
         self._cached: Optional[dict] = None
         self._cached_at = 0.0
         self._last_good_ports: Optional[List[dict]] = None
+        self._prev_counters: Optional[dict] = None   # {"t": monotonic, "ports": {port: {...}}}
 
     def _skeleton(self) -> List[dict]:
         return [{
@@ -100,3 +110,44 @@ class SwitchPoller:
 
         self._cached, self._cached_at = result, time.monotonic()
         return result
+
+    async def counters(self) -> dict:
+        """Per-port totals since the switch booted, plus rates since the previous call."""
+        cfg = self.cfg
+        if not cfg.switch_enabled:
+            return {"enabled": False, "ports": []}
+        oids: List[str] = []
+        for p in cfg.switch_ports:
+            oids += [f"{oid}.{p.if_index}" for oid in COUNTERS.values()]
+        try:
+            values: List[Optional[int]] = []
+            for i in range(0, len(oids), CHUNK - CHUNK % len(COUNTERS)):
+                values += await self._snmpget(oids[i:i + CHUNK - CHUNK % len(COUNTERS)])
+        except RuntimeError as exc:
+            return {"enabled": True, "reachable": False, "error": f"SNMP: {exc}", "ports": []}
+
+        now = time.monotonic()
+        prev = self._prev_counters
+        dt = (now - prev["t"]) if prev else 0.0
+        ports, snapshot = [], {}
+        n = len(COUNTERS)
+        for idx, p in enumerate(cfg.switch_ports):
+            row = dict(zip(COUNTERS, values[idx * n:(idx + 1) * n]))
+            snapshot[p.port] = row
+            entry = {"port": p.port, "label": p.label, **row,
+                     "in_mbps": None, "out_mbps": None, "new_errors": None}
+            old = (prev or {}).get("ports", {}).get(p.port)
+            if old and dt >= 1.0:
+                def rate(key):
+                    a, b = old.get(key), row.get(key)
+                    if a is None or b is None or b < a:     # missing or counter wrapped/reset
+                        return None
+                    return round((b - a) * 8 / dt / 1e6, 3)
+                entry["in_mbps"], entry["out_mbps"] = rate("in_octets"), rate("out_octets")
+                errs = [(row.get(k) or 0) - (old.get(k) or 0)
+                        for k in ("in_errors", "out_errors", "in_discards", "out_discards")]
+                entry["new_errors"] = max(0, sum(errs))
+            ports.append(entry)
+        self._prev_counters = {"t": now, "ports": snapshot}
+        return {"enabled": True, "reachable": True, "error": None,
+                "interval_s": round(dt, 1) if prev else None, "ports": ports}

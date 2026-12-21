@@ -8,9 +8,20 @@ if sys.argv[-1] == "1.3.6.1.2.1.1.1.0":
     print('"DGS-1250-52X Gigabit Ethernet Smart Managed Switch"')
     sys.exit(0)
 assert "-Oqve" in sys.argv and "-v2c" in sys.argv, sys.argv
+import time
+COUNTER_PREFIXES = {"1.3.6.1.2.1.31.1.1.1.6.": 1, "1.3.6.1.2.1.31.1.1.1.10.": 2,   # HC in/out octets
+                    "1.3.6.1.2.1.2.2.1.14.": 3, "1.3.6.1.2.1.2.2.1.20.": 4,         # in/out errors
+                    "1.3.6.1.2.1.2.2.1.13.": 5, "1.3.6.1.2.1.2.2.1.19.": 6}         # in/out discards
 for oid in [a for a in sys.argv[1:] if a.startswith("1.3.6.1.2.1.")]:
     idx = int(oid.rsplit(".", 1)[1])
-    if oid.startswith("1.3.6.1.2.1.2.2.1.8."):          # ifOperStatus
+    kind = next((k for p, k in COUNTER_PREFIXES.items() if oid.startswith(p)), None)
+    if kind in (1, 2):      # ~12.5 MB/s in, ~6 MB/s out on every port: grows with wall time
+        print(int(time.time() * (12_500_000 if kind == 1 else 6_000_000)) + idx)
+    elif kind == 3:         # port 50 keeps taking input errors
+        print(int(time.time()) if idx == 50 else 0)
+    elif kind in (4, 5, 6):
+        print(0)
+    elif oid.startswith("1.3.6.1.2.1.2.2.1.8."):          # ifOperStatus
         print("2" if idx == 52 else "1")
     else:                                                # ifHighSpeed
         print({49: 10000, 50: 1000, 51: 10000, 52: 0}.get(idx, 1000))

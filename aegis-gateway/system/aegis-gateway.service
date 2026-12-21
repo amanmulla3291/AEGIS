@@ -15,6 +15,9 @@ RestartSec=5
 # Hardening that still lets sudo -> aegis-action -> ssh/scontrol work.
 # (NoNewPrivileges and ProtectHome would break the reboot/drain path.)
 PrivateTmp=yes
+# /var/lib/aegis for the audit log (owned by the aegis user).
+StateDirectory=aegis
+StateDirectoryMode=0750
 ProtectSystem=full
 ProtectKernelTunables=yes
 ProtectControlGroups=yes

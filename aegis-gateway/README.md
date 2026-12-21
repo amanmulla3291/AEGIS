@@ -204,6 +204,22 @@ PATH_MAP=/projects:/srv/projects
 
 Each output read is logged with the caller's tailnet login (`aegisctl logs`).
 
+## Alerts, health, audit
+
+- `GET /api/v1/alerts` combines node states, CPU temperature, switch links, raised
+  Netdata alarms (mgmt01 and every node), recently failed jobs and failing health
+  checks. The app checks it in the background and notifies about new alert ids.
+- `GET /api/v1/health` runs unprivileged checks on mgmt01: the systemd services in
+  `health.services`, chrony, NFS exports, disk space, and the last run of
+  `health.backup_unit` (set it to your Borg unit, e.g. `borg-backup.service`).
+- `GET /api/v1/audit` returns every drain/resume/reboot/wake/cancel/output-read with
+  the caller's tailnet login, from `/var/lib/aegis/audit.jsonl`.
+- `GET /api/v1/nodes/{name}/detail` and `GET /api/v1/switch/counters` feed the node
+  charts and the Fabric traffic/error view.
+
+Thresholds and the check list are under `alerts:` and `health:` in `config.yaml`
+(see `config.example.yaml`); the defaults work without them.
+
 ## What runs with which rights
 
 - `aegis-gateway` runs as the unprivileged `aegis` user and only reads: sinfo,

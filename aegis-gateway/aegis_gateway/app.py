@@ -11,7 +11,8 @@ from typing import Dict, List, Optional
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from . import __version__, slurm
+from . import __version__, alerts as alert_rules, health, slurm
+from .audit import Audit
 from .slurm import HISTORY_STATES
 from .actions import JOB_ID_RE, SINGLE_JOB_RE, clean_reason, read_output, run_privileged, send_wol
 from .config import Config, NodeCfg
@@ -44,6 +45,51 @@ class Dashboard:
         self._lock = asyncio.Lock()
         self._cached: Optional[dict] = None
         self._cached_at = 0.0
+        self.tracker = alert_rules.AlertTracker()
+        self._health: Optional[List[dict]] = None
+        self._health_at = 0.0
+        self._health_lock = asyncio.Lock()
+
+    async def health(self) -> List[dict]:
+        async with self._health_lock:   # systemctl/chronyc/showmount: at most every 30 s
+            if self._health is None or time.monotonic() - self._health_at > 30:
+                d = await self.get()
+                self._health = await health.run_checks(self.cfg, d, self.netdata.streaming)
+                self._health_at = time.monotonic()
+            return self._health
+
+    async def failed_jobs(self) -> List[dict]:
+        hours = self.cfg.alert_failed_jobs_h
+        if hours <= 0:
+            return []
+        jobs, _err, _trunc = await slurm.collect_history(
+            self.cfg, max(1, -(-hours // 24)), None, None, 1000)
+        cutoff = time.time() - hours * 3600
+        recent = []
+        for j in jobs or []:
+            if j.get("state") not in alert_rules.FAILED_STATES or not j.get("end"):
+                continue
+            try:
+                ended = time.mktime(time.strptime(j["end"][:19], "%Y-%m-%dT%H:%M:%S"))
+            except ValueError:
+                continue
+            if ended >= cutoff:
+                recent.append(j)
+        return recent
+
+    async def alerts(self) -> List[dict]:
+        d = await self.get()
+        alarms, failed, checks = await asyncio.gather(
+            self.netdata.alarms(self._node_cfgs(), self.cfg.head_name),
+            self.failed_jobs(),
+            self.health(),
+        )
+        found = (alert_rules.node_alerts(self.cfg, d.get("nodes") or [])
+                 + alert_rules.switch_alerts(d.get("switch"))
+                 + alert_rules.netdata_alerts(alarms)
+                 + alert_rules.job_alerts(failed)
+                 + alert_rules.health_alerts(checks))
+        return self.tracker.stamp(found)
 
     def invalidate(self) -> None:
         self._cached = None
@@ -126,6 +172,7 @@ def create_app(cfg: Config) -> FastAPI:
     app = FastAPI(title="AEGIS gateway", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.dashboard = dash
+    audit = Audit(cfg.audit_file)
 
     def caller(request: Request) -> str:
         # `tailscale serve` adds the tailnet identity of whoever made the call.
@@ -149,6 +196,8 @@ def create_app(cfg: Config) -> FastAPI:
         ok, detail = await run_privileged(cfg, args)
         log.info("action %s by %s -> %s %s", " ".join(args[:2]), caller(request),
                  "ok" if ok else "FAILED", "" if ok else detail)
+        note = detail if not ok else (args[2] if len(args) > 2 else "")   # failure text, or drain reason
+        audit.record(caller(request), args[0], args[1] if len(args) > 1 else "", ok, note)
         dash.invalidate()  # the app refreshes right after an action; give it fresh state
         if not ok:
             raise HTTPException(502, detail)
@@ -188,8 +237,10 @@ def create_app(cfg: Config) -> FastAPI:
             await asyncio.to_thread(send_wol, cfg, node.mac)
         except OSError as exc:
             log.warning("wol %s by %s FAILED: %s", name, caller(request), exc)
+            audit.record(caller(request), "wol", name, False, str(exc))
             raise HTTPException(502, f"Could not send magic packet: {exc}")
         log.info("action wol %s (%s) by %s -> ok", name, node.mac, caller(request))
+        audit.record(caller(request), "wol", name, True, node.mac)
         dash.invalidate()
         return {"ok": True, "message": f"Magic packet sent to {name}", "node": name}
 
@@ -230,9 +281,49 @@ def create_app(cfg: Config) -> FastAPI:
         ok, result = await read_output(cfg, job_id, stream, max_kb * 1024)
         log.info("output %s %s by %s -> %s", job_id, stream, caller(request),
                  result.get("path") if ok else "FAILED " + result["detail"])
+        audit.record(caller(request), "output", f"{job_id} {stream}", ok,
+                     result.get("path") if ok else result["detail"])
         if not ok:
             raise HTTPException(502, result["detail"])
         return result
+
+    # ---- monitoring: alerts, health, audit, node detail, switch counters ----
+
+    @app.get("/api/v1/alerts", dependencies=[Depends(require_token)])
+    async def get_alerts():
+        found = await dash.alerts()
+        counts = {k: sum(1 for a in found if a["severity"] == k) for k in ("critical", "warning", "info")}
+        return {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "counts": counts, "alerts": found}
+
+    @app.get("/api/v1/health", dependencies=[Depends(require_token)])
+    async def get_health():
+        checks = await dash.health()
+        return {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "ok": all(c["ok"] is not False for c in checks),
+                "failing": sum(1 for c in checks if c["ok"] is False), "checks": checks}
+
+    @app.get("/api/v1/audit", dependencies=[Depends(require_token)])
+    async def get_audit(limit: int = Query(200, ge=1, le=1000), action: Optional[str] = None):
+        if action and not re.match(r"^[a-z]{1,20}$", action):
+            raise HTTPException(400, "invalid action filter")
+        return {"entries": await asyncio.to_thread(audit.read, limit, action)}
+
+    @app.get("/api/v1/nodes/{name}/detail", dependencies=[Depends(require_token)])
+    async def node_detail(name: str, minutes: int = Query(60, ge=5, le=1440)):
+        require_node(name)
+        node = cfg.node(name) or NodeCfg(name=name)
+        series, smart, alarms = await asyncio.gather(
+            dash.netdata.history(node, minutes),
+            dash.netdata.smart(node),
+            dash.netdata.alarms([node], cfg.head_name),
+        )
+        return {"name": name, "minutes": minutes, "telemetry": series is not None,
+                "series": series or {}, "smart": smart,
+                "alarms": [a for a in alarms if a["host"] == name]}
+
+    @app.get("/api/v1/switch/counters", dependencies=[Depends(require_token)])
+    async def switch_counters():
+        return await dash.switch.counters()
 
     @app.delete("/api/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
     async def cancel(job_id: str, request: Request):

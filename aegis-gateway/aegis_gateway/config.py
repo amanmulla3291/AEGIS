@@ -9,6 +9,7 @@ import yaml
 
 MAC_RE = re.compile(r"^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._-]{0,120}$")
 
 
 class ConfigError(Exception):
@@ -77,6 +78,22 @@ class Config:
     switch_retries: int = 1
     switch_cache_s: float = 5.0
     switch_ports: List[PortCfg] = field(default_factory=list)
+
+    # Alerts (GET /api/v1/alerts): thresholds the app is notified about.
+    alert_temp_warn_c: float = 80.0
+    alert_temp_crit_c: float = 90.0
+    alert_disk_warn_pct: float = 90.0
+    alert_failed_jobs_h: int = 24
+
+    # Health checks (GET /api/v1/health), all run unprivileged on mgmt01.
+    health_services: List[str] = field(default_factory=lambda: [
+        "slurmctld", "slurmdbd", "munge", "nfs-server", "chronyd", "netdata", "tailscaled"])
+    health_backup_unit: str = ""         # e.g. borg-backup.service; empty = not checked
+    health_backup_max_age_h: float = 26.0
+    health_disk_paths: List[str] = field(default_factory=lambda: ["/"])
+
+    # Who did what (GET /api/v1/audit). systemd's StateDirectory=aegis creates /var/lib/aegis.
+    audit_file: str = "/var/lib/aegis/audit.jsonl"
 
     def node(self, name: str) -> Optional[NodeCfg]:
         for n in self.nodes:
@@ -198,5 +215,25 @@ def load_config(path: str) -> Config:
             raise ConfigError(f"switch.ports entry {p!r} needs port and if_index: {exc}")
     if cfg.switch_enabled and not cfg.switch_host:
         raise ConfigError("switch.enabled is true but switch.host is empty")
+
+    al = _get(raw, "alerts", {})
+    cfg.alert_temp_warn_c = float(_get(al, "temp_warn_c", cfg.alert_temp_warn_c))
+    cfg.alert_temp_crit_c = float(_get(al, "temp_crit_c", cfg.alert_temp_crit_c))
+    cfg.alert_disk_warn_pct = float(_get(al, "disk_warn_pct", cfg.alert_disk_warn_pct))
+    cfg.alert_failed_jobs_h = int(_get(al, "failed_jobs_hours", cfg.alert_failed_jobs_h))
+
+    hc = _get(raw, "health", {})
+    services = _get(hc, "services", cfg.health_services) or []
+    for svc in services:
+        if not SERVICE_RE.match(str(svc)):
+            raise ConfigError(f"health.services: {svc!r} is not a systemd unit name")
+    cfg.health_services = [str(s) for s in services]
+    cfg.health_backup_unit = str(_get(hc, "backup_unit", "") or "")
+    if cfg.health_backup_unit and not SERVICE_RE.match(cfg.health_backup_unit):
+        raise ConfigError(f"health.backup_unit {cfg.health_backup_unit!r} is not a systemd unit name")
+    cfg.health_backup_max_age_h = float(_get(hc, "backup_max_age_h", cfg.health_backup_max_age_h))
+    cfg.health_disk_paths = [str(p) for p in (_get(hc, "disk_paths", cfg.health_disk_paths) or [])]
+
+    cfg.audit_file = str(_get(raw, "audit_file", cfg.audit_file))
 
     return cfg

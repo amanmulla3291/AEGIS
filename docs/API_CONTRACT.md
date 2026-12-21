@@ -183,3 +183,79 @@ as a history row, plus:
 
 502 with a readable `detail` when the file is missing, on a node's local disk, or
 the job belongs to a system account.
+
+---
+
+## Monitoring (read-only)
+
+### `GET /api/v1/alerts`
+
+Active problems, most severe first. `id` is stable while the problem lasts, so the
+app notifies only for ids it has not seen; `since` is when the gateway first saw it.
+
+```jsonc
+{
+  "generated_at": "2026-12-21T13:40:00+0530",
+  "counts": {"critical": 2, "warning": 3, "info": 1},
+  "alerts": [
+    {"id": "port-down:1/0/7", "severity": "critical", "kind": "switch",
+     "title": "Switch port 1/0/7 (node04) link down", "detail": "", "target": "node04",
+     "since": "2026-12-21T13:31:02+0530"}
+  ]
+}
+```
+
+`kind` is one of `node` (down/drain), `temperature`, `switch` (link down, slower than
+expected, SNMP unreachable), `netdata` (raised Netdata alarms on mgmt01 or a node),
+`job` (failed/timeout/OOM/node-fail jobs, severity `info`), `health` (failing checks).
+
+### `GET /api/v1/health`
+
+```jsonc
+{"generated_at": "...", "ok": false, "failing": 1, "checks": [
+  {"id": "service:slurmdbd", "group": "services", "label": "slurmdbd", "ok": false, "detail": "inactive"},
+  {"id": "time:chrony", "group": "time", "label": "Clock sync (chrony)", "ok": true,
+   "detail": "leap Normal, offset 0.0 ms slow, source 192.168.2.1"},
+  {"id": "backup", "group": "backup", "label": "Backup (borg-backup.service)", "ok": null, "detail": "..."}
+]}
+```
+
+`ok` is `true`, `false`, or `null` (could not tell). Groups: `services`, `time`,
+`storage`, `backup`, `slurm`, `monitoring`, `network`. Cached 30 s on the gateway.
+
+### `GET /api/v1/audit?limit=200&action=drain`
+
+```json
+{"entries": [{"ts": "2026-12-21T13:02:11+0530", "who": "aman@github (100.82.232.119)",
+  "action": "drain", "target": "node02", "ok": true, "detail": "Fan noise"}]}
+```
+
+Actions: `drain resume reboot wol cancel output`. Newest first.
+
+### `GET /api/v1/nodes/{name}/detail?minutes=60`
+
+`minutes` 5-1440. Series are `[unix_seconds, value]`, oldest first, about 120 points.
+
+```jsonc
+{"name": "node01", "minutes": 60, "telemetry": true,
+ "series": {"cpu_pct": [[1766300000, 12.5], ...], "ram_pct": [...], "load": [...],
+            "temp_c": [...], "net_in_kbps": [...], "net_out_kbps": [...]},
+ "smart": [{"chart": "smartctl.device_sda_type_sat_smart_status", "context": "smartctl.device_smart_status",
+            "family": "sda", "units": "status", "values": {"passed": 1, "failed": 0}}],
+ "alarms": [{"host": "node01", "name": "disk_space_usage", "status": "CRITICAL",
+             "summary": "Disk / space usage", "value": "97%", "chart": "disk_space._", "since": 1766000100}]}
+```
+
+`telemetry: false` (and empty series) when no Netdata answers for the node.
+
+### `GET /api/v1/switch/counters`
+
+Totals since the switch booted; rates are since the previous call to this endpoint
+(null on the first call or after a counter reset).
+
+```json
+{"enabled": true, "reachable": true, "error": null, "interval_s": 5.0, "ports": [
+  {"port": "1/0/4", "label": "node01", "in_octets": 81234567890, "out_octets": 4123456789,
+   "in_errors": 0, "out_errors": 0, "in_discards": 0, "out_discards": 0,
+   "in_mbps": 101.2, "out_mbps": 48.0, "new_errors": 0}]}
+```

@@ -84,6 +84,12 @@ switch:
     - {{port: "1/0/49", if_index: 49, label: node01,  expected_mbps: 10000, media: SFP+}}
     - {{port: "1/0/50", if_index: 50, label: node02,  expected_mbps: 10000, media: SFP+}}
     - {{port: "1/0/52", if_index: 52, label: node04,  expected_mbps: 10000, media: SFP+}}
+alerts: {{temp_warn_c: 70, temp_crit_c: 90, failed_jobs_hours: 2000}}
+health:
+  services: [slurmctld, slurmdbd, munge]
+  backup_unit: borg-backup.service
+  disk_paths: ["/"]
+audit_file: {WORK}/audit.jsonl
 cache_s: 0.2
 log_level: info
 """
@@ -244,6 +250,84 @@ def main():
         problems = kotlin_contract_check(d)
         check(not problems, "matches the app's Kotlin models" + (f": {problems}" if problems else ""))
 
+
+        print("\n[alerts]")
+        r = c.get("/api/v1/alerts", headers=AUTH)
+        check(r.status_code == 200, f"alerts 200 ({r.status_code} {r.text[:160]})")
+        A = r.json()
+        ids = {a["id"]: a for a in A["alerts"]}
+        want = {
+            "node-down:login02": "critical",          # TCP probe fails
+            "port-down:1/0/52": "critical",
+            "netdata:node01:disk_space_usage": "critical",
+            "node-drain:node03": "warning",
+            "temp:node01": "warning",                 # 71.4 >= 70
+            "port-slow:1/0/50": "warning",            # 1G on a 10G port
+            "netdata:mgmt01:ram_in_use": "warning",   # parent's own alarm
+            "health:service:slurmdbd": "warning",
+            "job:48150": "info",
+            "job:48180": "info",
+        }
+        missing = {k: v for k, v in want.items() if ids.get(k, {}).get("severity") != v}
+        check(not missing, f"expected alerts with severities (missing/wrong: {missing})")
+        check("netdata:node01:cpu_usage" not in ids, "CLEAR Netdata alarms ignored")
+        check("health:slurm:nodes" not in ids and "health:switch:snmp" not in ids,
+              "no duplicate health alerts for things reported directly")
+        check(not any(k.startswith("job:4816") or k == "job:48100" for k in ids),
+              "cancelled/completed jobs are not alerts")
+        sev = [a["severity"] for a in A["alerts"]]
+        check(sev == sorted(sev, key={"critical": 0, "warning": 1, "info": 2}.get), "critical first")
+        check(A["counts"]["critical"] == sum(1 for a in A["alerts"] if a["severity"] == "critical"), "counts")
+        time.sleep(1.1)
+        A2 = {a["id"]: a for a in c.get("/api/v1/alerts", headers=AUTH).json()["alerts"]}
+        check(all(A2[k]["since"] == ids[k]["since"] for k in want if k in A2), "since is stable across polls")
+
+        print("\n[health]")
+        r = c.get("/api/v1/health", headers=AUTH)
+        Hc = {x["id"]: x for x in r.json()["checks"]}
+        check(r.status_code == 200 and r.json()["ok"] is False and r.json()["failing"] >= 1,
+              f"health reports failures ({r.json().get('failing')})")
+        check(Hc["service:slurmctld"]["ok"] is True and Hc["service:slurmdbd"]["ok"] is False
+              and Hc["service:slurmdbd"]["detail"] == "inactive", "systemd services")
+        check(Hc["time:chrony"]["ok"] is True and "192.168.2.1" in Hc["time:chrony"]["detail"], "chrony")
+        check(Hc["nfs:exports"]["ok"] is True and "/srv/projects" in Hc["nfs:exports"]["detail"], "NFS exports")
+        check(Hc["backup"]["ok"] is True and "h ago" in Hc["backup"]["detail"], "backup ran recently")
+        check(Hc["disk:/"]["ok"] in (True, False) and "GiB free" in Hc["disk:/"]["detail"], "disk usage")
+        check(Hc["slurm:nodes"]["ok"] is True and Hc["switch:snmp"]["ok"] is True, "slurm + switch summary")
+        check(Hc["netdata:children"]["ok"] is False and "node03" in Hc["netdata:children"]["detail"],
+              "Netdata children not streaming are named")
+
+        print("\n[node detail]")
+        r = c.get("/api/v1/nodes/node01/detail?minutes=30", headers=AUTH)
+        N = r.json()
+        S = N.get("series", {})
+        check(r.status_code == 200 and N["telemetry"] is True, f"node01 detail ({r.status_code} {r.text[:120]})")
+        check(len(S["cpu_pct"]) == 120 and S["cpu_pct"][0][0] < S["cpu_pct"][-1][0], "120 points, oldest first")
+        check(abs(S["cpu_pct"][0][1] - 91.5) < 0.01, f"cpu = non-idle sum ({S['cpu_pct'][0][1]})")
+        check(abs(S["ram_pct"][0][1] - 100 * 20000 / 65536) < 0.01, f"ram % of total ({S['ram_pct'][0][1]})")
+        check(S["temp_c"] and abs(S["temp_c"][0][1] - 71.4) < 0.01, "temperature series from CPU package chart")
+        check(S["net_in_kbps"][0][1] == 1200.0 and S["net_out_kbps"][0][1] == 800.0, "net in/out (abs)")
+        sm = {x["context"]: x for x in N["smart"]}
+        check(sm.get("smartctl.device_smart_status", {}).get("values") == {"passed": 1, "failed": 0}
+              and sm.get("smartctl.device_temperature", {}).get("values") == {"temperature": 41},
+              "SMART status and disk temperature")
+        check([a["name"] for a in N["alarms"]] == ["disk_space_usage"], "node01's raised alarms only")
+        r = c.get("/api/v1/nodes/node04/detail", headers=AUTH).json()
+        check(r["telemetry"] is False and r["series"] == {} and r["smart"] == [], "no Netdata -> telemetry false")
+        check(c.get("/api/v1/nodes/node99/detail", headers=AUTH).status_code == 404, "unknown node -> 404")
+        check(c.get("/api/v1/nodes/node01/detail?minutes=99999", headers=AUTH).status_code == 422, "range capped")
+
+        print("\n[switch counters]")
+        r1 = c.get("/api/v1/switch/counters", headers=AUTH).json()
+        check(r1["reachable"] is True and len(r1["ports"]) == 4 and r1["ports"][0]["in_mbps"] is None,
+              "first read: totals, no rates yet")
+        time.sleep(1.2)
+        r2 = c.get("/api/v1/switch/counters", headers=AUTH).json()
+        C2 = {p["port"]: p for p in r2["ports"]}
+        check(95 < (C2["1/0/1"]["in_mbps"] or 0) < 105 and 45 < (C2["1/0/1"]["out_mbps"] or 0) < 51,
+              f"rates ~100/48 Mb/s ({C2['1/0/1']['in_mbps']}, {C2['1/0/1']['out_mbps']})")
+        check(C2["1/0/50"]["new_errors"] >= 1 and C2["1/0/1"]["new_errors"] == 0, "new errors per port")
+
         print("\n[actions]")
         r = c.post("/api/v1/nodes/node02/drain", headers=AUTH,
                    json={"reason": 'Fan noise"; rm -rf / $(id) `x`'})
@@ -372,6 +456,20 @@ def main():
         check(all(x == 200 for x in codes), "24 parallel polls all 200")
 
         print("\n[audit log]")
+        E = c.get("/api/v1/audit", headers=AUTH).json()["entries"]
+        acts = [(e["action"], e["target"], e["ok"]) for e in E]
+        check(("drain", "node02", True) in acts and ("reboot", "node01", True) in acts
+              and ("wol", "node01", True) in acts and ("cancel", "48218", True) in acts,
+              "audit has drain/reboot/wol/cancel")
+        check(("drain", "login02", False) in acts and ("output", "48170 out", False) in acts,
+              "failures are audited too")
+        check(E[0]["ts"] >= E[-1]["ts"], "newest first")
+        dr = [e for e in E if e["action"] == "drain" and e["target"] == "node02"][0]
+        check(dr["detail"].startswith("Fan noise") and dr["who"], "drain reason and caller recorded")
+        only = c.get("/api/v1/audit?action=wol&limit=1", headers=AUTH).json()["entries"]
+        check(len(only) == 1 and only[0]["action"] == "wol", "filter + limit")
+        check(c.get("/api/v1/audit?action=x;y", headers=AUTH).status_code == 400, "bad filter -> 400")
+        check(TOKEN not in open(f"{WORK}/audit.jsonl").read(), "token never in audit file")
         glog = open(f"{WORK}/gateway.log").read()
         check("action drain node02" in glog and "rejected request" in glog, "actions and rejections logged")
         check(TOKEN not in glog, "token never logged")

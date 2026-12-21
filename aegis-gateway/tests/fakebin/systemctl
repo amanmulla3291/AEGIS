@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake systemctl: slurmdbd is down, everything else is active; borg-backup ran an hour ago.
+case "$1" in
+  is-active) if [ "$2" = "slurmdbd" ]; then echo inactive; exit 3; fi; echo active ;;
+  show)
+    echo "Result=success"
+    echo "ExecMainExitTimestamp=@$(( $(date +%s) - 3600 ))"
+    echo "ExecMainStatus=0"
+    echo "LoadState=loaded" ;;
+  *) echo "fake systemctl: $*" >&2; exit 1 ;;
+esac
