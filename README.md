@@ -127,6 +127,15 @@ and who drained/rebooted/woke/cancelled what. Tap an alert about a node to open 
 **Node detail.** Tap a node card for its CPU, memory, temperature, load and network
 over 15 min to 24 h (from Netdata), its raised Netdata alarms, and disk SMART status.
 
+**Background alerts and widget.** Every 15 minutes (Android's minimum), even with
+the app closed, AEGIS asks the gateway for `/alerts` and posts a notification for
+each new problem: critical (node/port down, critical Netdata alarms), warnings
+(drained node, temperature, failing health checks) and failed jobs, each in its
+own notification channel so they can be muted separately. Already-known problems
+are not repeated; a problem that clears and comes back notifies again. The
+**AEGIS status** home-screen widget shows the alert count, nodes up and running
+jobs; tapping it opens the app (on the status screen when something is wrong).
+
 **Fabric.** Mapped switch ports with an accent rail for health, link state,
 negotiated speed, and an amber `↓10G` badge when a link is up but below its
 `expected_mbps` — the 10G-at-1G case. `reachable: false` draws a warning banner

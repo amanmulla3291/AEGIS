@@ -1,6 +1,16 @@
 package com.aegis.bastion
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.aegis.bastion.alerts.AlertScheduler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -80,12 +90,27 @@ import com.aegis.bastion.viewmodel.HistoryViewModel
 import com.aegis.bastion.viewmodel.MonitorViewModel
 
 class MainActivity : ComponentActivity() {
+    /** Bumped when a notification or the widget asks to open the status screen. */
+    private val openStatusSignal = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.getBooleanExtra(EXTRA_OPEN_STATUS, false) == true) openStatusSignal.intValue++
+        if (savedInstanceState == null) AlertScheduler.runNow(this)   // fresh widget + alerts on open
         setContent {
-            AegisTheme { AegisRoot() }
+            AegisTheme { AegisRoot(openStatusSignal = openStatusSignal.intValue) }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_STATUS, false)) openStatusSignal.intValue++
+    }
+
+    companion object {
+        const val EXTRA_OPEN_STATUS = "com.aegis.bastion.OPEN_STATUS"
     }
 }
 
@@ -100,6 +125,7 @@ private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AegisRoot(
+    openStatusSignal: Int = 0,
     viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory),
     historyViewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
     consoleViewModel: ConsoleViewModel = viewModel(factory = ConsoleViewModel.Factory),
@@ -130,6 +156,20 @@ fun AegisRoot(
     }
 
     var tab by rememberSaveable { mutableStateOf(AegisTab.NODES) }
+    LaunchedEffect(openStatusSignal) { if (openStatusSignal > 0) overlay = "status" }
+
+    // Android 13+: alert notifications need the user's OK once.
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     LaunchedEffect(tab, overlay) { monitorViewModel.setFabricVisible(tab == AegisTab.FABRIC && overlay == null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current

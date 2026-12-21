@@ -1,6 +1,8 @@
 package com.aegis.bastion
 
 import android.app.Application
+import com.aegis.bastion.alerts.AlertNotifier
+import com.aegis.bastion.alerts.AlertScheduler
 import com.aegis.bastion.data.ClusterRepository
 import com.aegis.bastion.data.TokenStore
 
@@ -9,4 +11,10 @@ class AegisApp : Application() {
 
     val repository: ClusterRepository by lazy { ClusterRepository() }
     val tokenStore: TokenStore by lazy { TokenStore(applicationContext) }
+
+    override fun onCreate() {
+        super.onCreate()
+        AlertNotifier(this).ensureChannels()
+        AlertScheduler.schedule(this)      // KEEP policy: a no-op when already scheduled
+    }
 }
