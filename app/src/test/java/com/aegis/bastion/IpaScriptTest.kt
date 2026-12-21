@@ -33,8 +33,20 @@ class IpaScriptTest {
         ----------------------------
         Number of entries returned 2
         ----------------------------
+        @@AEGIS_GROUPS@@
+        ---------------
+        3 groups matched
+        ---------------
+          cn: admins
+          cn: ipausers
+          cn: hpc-researchers
         AEGIS_RC=0
     """.trimIndent()
+
+    @Test fun parsesGroups() {
+        assertEquals(listOf("admins", "hpc-researchers"), IpaScript.parseGroups(sample))
+        assertEquals(2, IpaScript.parseUsers(sample).size)   // group lines are not users
+    }
 
     @Test fun parsesUsers() {
         val users = IpaScript.parseUsers(sample)

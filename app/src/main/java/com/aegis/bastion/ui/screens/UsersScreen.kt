@@ -1,6 +1,11 @@
 package com.aegis.bastion.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,7 +79,10 @@ fun UsersScreen(
                     modifier = Modifier.padding(top = 1.dp))
             }
             TextButton(onClick = { editPrincipal = true }) { Text("Admin", fontSize = 12.sp) }
-            IconButton(onClick = { creating = true }) { Icon(Icons.Outlined.PersonAdd, contentDescription = "Create user") }
+            IconButton(onClick = {
+                creating = true
+                if (state.users == null && !state.loading) onRefresh()   // loads the groups too
+            }) { Icon(Icons.Outlined.PersonAdd, contentDescription = "Create user") }
             IconButton(onClick = onRefresh, enabled = !state.loading) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh") }
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -133,7 +141,12 @@ fun UsersScreen(
         )
     }
 
-    if (creating) CreateUserDialog(onDismiss = { creating = false }, onCreate = { creating = false; onAction(it) })
+    if (creating) CreateUserDialog(
+        groups = state.groups,
+        loadingGroups = state.loading,
+        onDismiss = { creating = false },
+        onCreate = { creating = false; onAction(it) },
+    )
 
     if (editPrincipal) {
         var p by remember { mutableStateOf(state.principal) }
@@ -227,7 +240,12 @@ private fun UserCard(u: IpaUser, enabled: Boolean, onAction: (IpaAction) -> Unit
 }
 
 @Composable
-private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (IpaAction.Create) -> Unit) {
+private fun CreateUserDialog(
+    groups: List<String>,
+    loadingGroups: Boolean,
+    onDismiss: () -> Unit,
+    onCreate: (IpaAction.Create) -> Unit,
+) {
     var uid by remember { mutableStateOf("") }
     var first by remember { mutableStateOf("") }
     var last by remember { mutableStateOf("") }
@@ -253,7 +271,7 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (IpaAction.Create)
                 field("First name", first, "first") { first = it }
                 field("Last name", last, "last") { last = it }
                 field("Email (optional)", email, "email") { email = it }
-                field("Add to group (optional)", group, "group") { group = it }
+                GroupDropdown(groups, loadingGroups, group, errors["group"]) { group = it }
             }
         },
         confirmButton = {
@@ -264,4 +282,46 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onCreate: (IpaAction.Create)
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Read-only field that opens a menu of the cluster's FreeIPA groups. */
+@Composable
+private fun GroupDropdown(
+    groups: List<String>,
+    loading: Boolean,
+    selected: String,
+    error: String?,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val hint = when {
+        error != null -> error
+        groups.isEmpty() && loading -> "Loading groups…"
+        groups.isEmpty() -> "No groups found"
+        else -> null
+    }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = selected.ifEmpty { "(none)" },
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("Add to group (optional)") },
+            trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null) },
+            isError = error != null,
+            supportingText = hint?.let { { Text(it) } },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // Covers the field so a tap opens the menu instead of the keyboard.
+        Box(Modifier.matchParentSize().clickable(enabled = groups.isNotEmpty()) { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("(none)") }, onClick = { onSelect(""); expanded = false })
+            groups.forEach { g ->
+                DropdownMenuItem(
+                    text = { Text(g, fontFamily = FontFamily.Monospace) },
+                    onClick = { onSelect(g); expanded = false },
+                )
+            }
+        }
+    }
 }

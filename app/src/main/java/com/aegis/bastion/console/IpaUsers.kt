@@ -59,6 +59,8 @@ object IpaScript {
     private val EMAIL = Regex("^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}$")
     val GROUP = Regex("^[a-z_][a-z0-9_.-]{0,63}$")
 
+    const val GROUPS_MARKER = "@@AEGIS_GROUPS@@"
+
     fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     fun validateCreate(a: IpaAction.Create): Map<String, String> = buildMap {
@@ -70,7 +72,8 @@ object IpaScript {
     }
 
     fun body(a: IpaAction?): String = when (a) {
-        null -> "ipa user-find --all --raw --sizelimit=0"
+        null -> "ipa user-find --all --raw --sizelimit=0 && echo $GROUPS_MARKER && " +
+            "ipa group-find --pkey-only --raw --sizelimit=0"
         is IpaAction.Create -> buildString {
             append("ipa user-add ${q(a.uid)} --first=${q(a.first)} --last=${q(a.last)} --random")
             if (a.email.isNotBlank()) append(" --email=${q(a.email)}")
@@ -95,8 +98,22 @@ object IpaScript {
         echo "AEGIS_RC=${'$'}?"
     """.trimIndent()
 
+    /**
+     * Groups from the part after [GROUPS_MARKER] (`ipa group-find --pkey-only --raw`).
+     * ipausers is left out: every user is in it already.
+     */
+    fun parseGroups(out: String): List<String> =
+        out.substringAfter(GROUPS_MARKER, "").lines()
+            .map { it.trim() }
+            .filter { it.startsWith("cn:", ignoreCase = true) }
+            .map { it.substringAfter(':').trim() }
+            .filter { it.isNotEmpty() && it != "ipausers" }
+            .distinct()
+            .sorted()
+
     /** Parses `ipa user-find --all --raw`: blocks of "  key: value", one per user. */
-    fun parseUsers(out: String): List<IpaUser> {
+    fun parseUsers(all: String): List<IpaUser> {
+        val out = all.substringBefore(GROUPS_MARKER)
         val users = mutableListOf<IpaUser>()
         var cur: MutableMap<String, MutableList<String>>? = null
         fun flush() {
@@ -142,6 +159,8 @@ object IpaScript {
 data class UsersUiState(
     val principal: String = "admin",
     val users: List<IpaUser>? = null,
+    /** FreeIPA groups for the Create dialog, loaded with the user list. */
+    val groups: List<String> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val message: String? = null,
@@ -232,7 +251,9 @@ class UsersViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(loading = false, error = (r.stderr.lines() + out.lines())
                         .firstOrNull { l -> "ERROR" in l }?.trim() ?: "ipa failed (${rc ?: "no exit code"})")
                 }
-                action == null -> _state.update { it.copy(loading = false, users = IpaScript.parseUsers(out)) }
+                action == null -> _state.update {
+                    it.copy(loading = false, users = IpaScript.parseUsers(out), groups = IpaScript.parseGroups(out))
+                }
                 else -> {
                     val issued = IpaScript.randomPassword(out)?.let { action.uid to it }
                     _state.update { it.copy(loading = false, message = "${action.label}: done", issuedPassword = issued) }
