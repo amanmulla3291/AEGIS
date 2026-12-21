@@ -122,7 +122,6 @@ fun AegisRoot(
         monitorViewModel.openNode(name)
         overlay = "node"
     }
-    LaunchedEffect(tab, overlay) { monitorViewModel.setFabricVisible(tab == AegisTab.FABRIC && overlay == null) }
 
     // mgmt01's SSH address defaults to the gateway's host (same Tailscale name).
     LaunchedEffect(settings?.normalizedBaseUrl) {
@@ -131,6 +130,7 @@ fun AegisRoot(
     }
 
     var tab by rememberSaveable { mutableStateOf(AegisTab.NODES) }
+    LaunchedEffect(tab, overlay) { monitorViewModel.setFabricVisible(tab == AegisTab.FABRIC && overlay == null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
