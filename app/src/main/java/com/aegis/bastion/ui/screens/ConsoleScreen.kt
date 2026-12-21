@@ -1,6 +1,7 @@
 package com.aegis.bastion.ui.screens
 
 import android.content.ClipData
+import com.aegis.bastion.security.rememberUnlock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -156,6 +157,7 @@ fun ConsoleScreen(
 
 @Composable
 private fun SetupView(state: ConsoleUiState, vm: ConsoleViewModel, modifier: Modifier) {
+    val unlock = rememberUnlock()
     val working = state.status is ConsoleStatus.Working
     Column(
         modifier
@@ -216,7 +218,7 @@ private fun SetupView(state: ConsoleUiState, vm: ConsoleViewModel, modifier: Mod
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = vm::connect, enabled = !working) {
+            Button(onClick = { unlock("Open console") { vm.connect() } }, enabled = !working) {
                 Text(
                     when (state.target) {
                         ConsoleTarget.SWITCH -> "Connect to switch"
@@ -313,6 +315,7 @@ private fun TerminalView(
     vm: ConsoleViewModel,
     modifier: Modifier,
 ) {
+    val unlock = rememberUnlock()
     val connected = state.status is ConsoleStatus.Connected
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -358,7 +361,7 @@ private fun TerminalView(
                 TextButton(onClick = vm::disconnect) { Text("Disconnect") }
             } else {
                 TextButton(onClick = vm::backToSetup) { Text("Back") }
-                TextButton(onClick = vm::connect) { Text("Reconnect") }
+                TextButton(onClick = { unlock("Open console") { vm.connect() } }) { Text("Reconnect") }
             }
         }
         (state.status as? ConsoleStatus.Ended)?.let {

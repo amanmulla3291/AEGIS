@@ -155,6 +155,20 @@ negotiated speed, and an amber `↓10G` badge when a link is up but below its
 `expected_mbps` — the 10G-at-1G case. `reachable: false` draws a warning banner
 and leaves the last known port list readable underneath.
 
+**Cluster users** (person icon in the top bar). Lists FreeIPA accounts with
+status (active, disabled, failed logins), groups and password expiry, and can
+create a user, disable/enable, reset the password and clear a login lockout. It
+runs `ipa` on mgmt01 over the Console SSH login (phone key), so the gateway gets
+no new powers. Each run uses a private Kerberos ticket cache: the admin password
+goes in over the SSH channel's stdin (never on a command line), `kinit` reads it,
+and the cache is destroyed when the command ends. The password stays in app
+memory for 5 minutes and is never written to disk. New and reset passwords are
+FreeIPA one-time passwords, shown once and not copied to the clipboard.
+
+**Fingerprint unlock.** Reboot, drain, cancel job, submit job, opening a console
+and every FreeIPA change ask for fingerprint, face or the screen lock first. A
+phone with no screen lock set skips the prompt.
+
 **Link.** Base URL, Bearer token (masked, with a reveal toggle), polling cadence
 (2s / 3s / 5s / 10s / Paused), **Test connection** reporting the HTTP status or
 network error verbatim with a node and job count, and Save.

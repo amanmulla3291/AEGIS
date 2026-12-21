@@ -92,6 +92,10 @@ dependencies {
     // Background alert checks (every 15 min) and the home-screen widget refresh.
     implementation(libs.androidx.work.runtime)
 
+    // Fingerprint/face/screen-lock confirmation before risky actions.
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
+
     // Console: libvterm terminal (Compose) and SSH client, both Apache-2.0 from ConnectBot.
     implementation(libs.connectbot.termlib)
     implementation(libs.connectbot.sshlib) {

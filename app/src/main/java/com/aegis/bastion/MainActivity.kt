@@ -11,7 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.aegis.bastion.alerts.AlertScheduler
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
@@ -76,6 +77,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aegis.bastion.console.ConsoleStatus
 import com.aegis.bastion.console.ConsoleViewModel
 import com.aegis.bastion.console.SubmitViewModel
+import com.aegis.bastion.console.UsersViewModel
+import com.aegis.bastion.security.rememberUnlock
+import com.aegis.bastion.ui.screens.UsersScreen
 import com.aegis.bastion.ui.screens.ConsoleScreen
 import com.aegis.bastion.ui.screens.HistoryScreen
 import com.aegis.bastion.ui.screens.NodeDetailScreen
@@ -93,7 +97,8 @@ import com.aegis.bastion.viewmodel.ClusterViewModel
 import com.aegis.bastion.viewmodel.HistoryViewModel
 import com.aegis.bastion.viewmodel.MonitorViewModel
 
-class MainActivity : ComponentActivity() {
+// FragmentActivity (a ComponentActivity) so the fingerprint prompt can attach.
+class MainActivity : FragmentActivity() {
     /** Bumped when a notification or the widget asks to open the status screen. */
     private val openStatusSignal = mutableIntStateOf(0)
 
@@ -135,7 +140,10 @@ fun AegisRoot(
     consoleViewModel: ConsoleViewModel = viewModel(factory = ConsoleViewModel.Factory),
     monitorViewModel: MonitorViewModel = viewModel(factory = MonitorViewModel.Factory),
     submitViewModel: SubmitViewModel = viewModel(factory = SubmitViewModel.Factory),
+    usersViewModel: UsersViewModel = viewModel(factory = UsersViewModel.Factory),
 ) {
+    // Fingerprint / screen lock before risky actions.
+    val unlock = rememberUnlock()
 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -146,6 +154,7 @@ fun AegisRoot(
     val console by consoleViewModel.state.collectAsStateWithLifecycle()
     val monitor by monitorViewModel.state.collectAsStateWithLifecycle()
     val submit by submitViewModel.state.collectAsStateWithLifecycle()
+    val users by usersViewModel.state.collectAsStateWithLifecycle()
     // Screens on top of the tabs: "status" (bell) or "node" (node detail). Back closes them.
     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
     var nodeOpenedFromStatus by rememberSaveable { mutableStateOf(false) }
@@ -240,6 +249,9 @@ fun AegisRoot(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { overlay = "users" }) {
+                        Icon(Icons.Outlined.Group, contentDescription = "Cluster users")
+                    }
                     IconButton(onClick = { overlay = "status" }) {
                         if (monitor.badgeCount > 0) {
                             BadgedBox(badge = {
@@ -319,13 +331,27 @@ fun AegisRoot(
                     )
                     true
                 }
+                "users" -> {
+                    BackHandler { overlay = null }
+                    UsersScreen(
+                        state = users,
+                        onBack = { overlay = null },
+                        onPrincipal = usersViewModel::setPrincipal,
+                        onFilter = usersViewModel::setFilter,
+                        onRefresh = usersViewModel::refresh,
+                        onAction = { action -> unlock(action.label) { usersViewModel.perform(action) } },
+                        onPassword = usersViewModel::answerPassword,
+                        onDismissIssued = usersViewModel::dismissIssued,
+                    )
+                    true
+                }
                 "submit" -> {
                     BackHandler { overlay = null }
                     SubmitJobScreen(
                         state = submit,
                         onBack = { overlay = null },
                         onChange = submitViewModel::update,
-                        onSubmit = submitViewModel::submit,
+                        onSubmit = { unlock("Submit job") { submitViewModel.submit() } },
                         onShowQueue = {
                             submitViewModel.clearResult()
                             queueShowsHistory = false
@@ -340,9 +366,9 @@ fun AegisRoot(
             if (!overlayShown) when (tab) {
                 AegisTab.NODES -> NodesScreen(
                     state = state,
-                    onDrain = viewModel::drain,
+                    onDrain = { node, reason -> unlock("Drain $node") { viewModel.drain(node, reason) } },
                     onResume = viewModel::resume,
-                    onReboot = viewModel::reboot,
+                    onReboot = { node -> unlock("Reboot $node") { viewModel.reboot(node) } },
                     onWake = viewModel::wake,
                     onOpenNode = { openNode(it, false) },
                 )
@@ -391,7 +417,7 @@ fun AegisRoot(
                                 ?.takeIf { it.startsWith("cancel:") }
                                 ?.removePrefix("cancel:"),
                             onFilterChange = viewModel::setJobFilter,
-                            onCancelJob = viewModel::cancelJob,
+                            onCancelJob = { id -> unlock("Cancel job $id") { viewModel.cancelJob(id) } },
                         )
                     }
                 }
