@@ -1,5 +1,6 @@
 package com.aegis.bastion.security
 
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
@@ -47,9 +48,14 @@ object Unlock {
 /** `unlock("Reboot node01") { ... }` from any composable inside MainActivity. */
 @Composable
 fun rememberUnlock(): (String, () -> Unit) -> Unit {
-    val activity = LocalContext.current as? FragmentActivity
+    val context = LocalContext.current
+    val activity = remember(context) {
+        // Compose can hand out a ContextWrapper; walk down to the activity.
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOfOrNull { it as? FragmentActivity }
+    }
     return remember(activity) {
         { reason: String, action: () -> Unit ->
+            // Only reachable outside MainActivity (previews); there is no prompt to show.
             if (activity == null) action() else Unlock.confirm(activity, reason, action)
         }
     }

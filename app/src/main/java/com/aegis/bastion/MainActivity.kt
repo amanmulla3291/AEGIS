@@ -93,6 +93,9 @@ import com.aegis.bastion.ui.theme.AegisGreen
 import com.aegis.bastion.ui.theme.AegisAmber
 import com.aegis.bastion.ui.theme.AegisRed
 import com.aegis.bastion.ui.theme.AegisTheme
+import com.aegis.bastion.ui.theme.ThemeMode
+import com.aegis.bastion.ui.theme.ThemePrefs
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.aegis.bastion.viewmodel.ClusterViewModel
 import com.aegis.bastion.viewmodel.HistoryViewModel
 import com.aegis.bastion.viewmodel.MonitorViewModel
@@ -101,14 +104,31 @@ import com.aegis.bastion.viewmodel.MonitorViewModel
 class MainActivity : FragmentActivity() {
     /** Bumped when a notification or the widget asks to open the status screen. */
     private val openStatusSignal = mutableIntStateOf(0)
+    private val themeMode = mutableStateOf(ThemeMode.DARK)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (intent?.getBooleanExtra(EXTRA_OPEN_STATUS, false) == true) openStatusSignal.intValue++
         if (savedInstanceState == null) AlertScheduler.runNow(this)   // fresh widget + alerts on open
+        themeMode.value = ThemePrefs.load(this)
         setContent {
-            AegisTheme { AegisRoot(openStatusSignal = openStatusSignal.intValue) }
+            val mode = themeMode.value
+            val dark = when (mode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            AegisTheme(darkTheme = dark) {
+                AegisRoot(
+                    openStatusSignal = openStatusSignal.intValue,
+                    themeMode = mode,
+                    onThemeMode = { picked ->
+                        themeMode.value = picked
+                        ThemePrefs.save(this, picked)
+                    },
+                )
+            }
         }
     }
 
@@ -135,6 +155,8 @@ private enum class AegisTab(val labelRes: Int, val icon: ImageVector) {
 @Composable
 fun AegisRoot(
     openStatusSignal: Int = 0,
+    themeMode: ThemeMode = ThemeMode.DARK,
+    onThemeMode: (ThemeMode) -> Unit = {},
     viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory),
     historyViewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
     consoleViewModel: ConsoleViewModel = viewModel(factory = ConsoleViewModel.Factory),
@@ -437,6 +459,8 @@ fun AegisRoot(
                     },
                     onIntervalChange = viewModel::setPollInterval,
                     onTest = viewModel::testConnection,
+                    themeMode = themeMode,
+                    onThemeMode = onThemeMode,
                 )
             }
         }

@@ -69,6 +69,7 @@ import com.aegis.bastion.console.SnippetScope
 import com.aegis.bastion.console.StickyModifiers
 import com.aegis.bastion.ui.theme.AegisAmber
 import com.aegis.bastion.ui.theme.AegisCyan
+import com.aegis.bastion.ui.theme.AegisCyanOnDark
 import com.aegis.bastion.ui.theme.AegisGreen
 import com.aegis.bastion.ui.theme.AegisOnDark
 import com.aegis.bastion.ui.theme.AegisRed
@@ -285,7 +286,7 @@ private fun PhoneKeyCard(state: ConsoleUiState, highlight: Boolean) {
                 Text("Creating key…", fontSize = 12.sp)
             } else {
                 SelectionContainer {
-                    Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = AegisOnDark)
+                    Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
                 state.keyFingerprint?.let {
                     Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = AegisCyan)
@@ -430,7 +431,7 @@ private fun SnippetBar(
                     .background(AegisSurfaceVariant, RoundedCornerShape(14.dp))
                     .combinedClickable(onClick = { onRun(sn) }, onLongClick = { onEdit(sn) })
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) { Text(sn.label, color = AegisCyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
+            ) { Text(sn.label, color = AegisCyanOnDark, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
         }
         Box(
             Modifier
@@ -526,7 +527,7 @@ private fun androidx.compose.foundation.layout.RowScope.KeyCap(
             .padding(2.dp)
             .background(
                 when (state) {
-                    ModState.LOCKED -> AegisCyan.copy(alpha = 0.35f)
+                    ModState.LOCKED -> AegisCyanOnDark.copy(alpha = 0.35f)
                     ModState.ONCE -> AegisSurfaceVariant
                     ModState.OFF -> Color.Transparent
                 },
@@ -539,7 +540,7 @@ private fun androidx.compose.foundation.layout.RowScope.KeyCap(
             label,
             color = when (state) {
                 ModState.OFF -> AegisOnDark
-                else -> AegisCyan
+                else -> AegisCyanOnDark
             },
             fontSize = 13.sp,
             fontWeight = if (state == ModState.OFF) FontWeight.Normal else FontWeight.Bold,

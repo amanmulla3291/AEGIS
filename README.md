@@ -171,7 +171,8 @@ phone with no screen lock set skips the prompt.
 
 **Link.** Base URL, Bearer token (masked, with a reveal toggle), polling cadence
 (2s / 3s / 5s / 10s / Paused), **Test connection** reporting the HTTP status or
-network error verbatim with a node and job count, and Save.
+network error verbatim with a node and job count, and Save. **Theme** switches
+between Dark (default), Light and System; the terminal itself stays dark.
 
 ## 4. Polling and resilience
 
@@ -208,6 +209,11 @@ is the only place that touches the keyset.
 | **M2** Core UI & polling | Done | `MainActivity.kt`, `viewmodel/`, `ui/screens/` |
 | **M3** Admin controls | Done | `ui/components/`, action paths in `ClusterRepository` |
 | **M4** Release build | Rules in place, signing left to you | `proguard-rules.pro`, `app/build.gradle.kts` |
+| **M5** Console & history | Done | `console/`, `ConsoleScreen.kt`, `HistoryScreen.kt` |
+| **M6** Monitoring | Done | `StatusScreen.kt`, `NodeDetailScreen.kt`, `alerts/` (worker, notifications, widget) |
+| **M7** SSH tools | Done | node shells, saved commands, `SubmitJobScreen.kt` |
+| **M8** Users & unlock | Done | `IpaUsers.kt`, `UsersScreen.kt`, `security/Unlock.kt` |
+| **M9** Theme | Done | `ui/theme/` |
 
 The release build currently reuses the debug signing config so `assembleRelease`
 works out of the box. Before shipping, create a keystore and replace it:
@@ -234,6 +240,12 @@ Keep those four properties in `~/.gradle/gradle.properties`, never in the repo.
 - [ ] Cancel removes the job from the queue and the tab badge drops (M3)
 - [ ] A node with no Netdata chart shows `N/A`, not an error (M2)
 - [ ] Switch marked unreachable shows the banner, ports still listed (M2)
+- [ ] Console: mgmt01, a node and the switch each connect; a changed host key is refused
+- [ ] Submit a job from the form; it appears in Live, then History with its output
+- [ ] An alert raised on the cluster shows a notification within ~15 minutes
+- [ ] Load users, reset a test user's password, log in with the one-time password
+- [ ] Reboot, drain, cancel and console each ask for the fingerprint first
+- [ ] Light and Dark both readable on every tab
 - [ ] `assembleRelease` with R8: models still deserialize, no cleartext outside
       the tailnet, verified on a physical device (M4)
 
@@ -246,3 +258,9 @@ if a field is ever renamed there, change the `@SerialName` and nothing else move
 state parsing, A/I/O/T handling, partial telemetry and the under-speed rule;
 `ClusterRepository`'s error mapping is the next thing worth covering, and there
 are no instrumentation tests yet.
+
+The fingerprint prompt on Android 8.x (API 26-27) uses the library's own dialog,
+which was not tried; Android 9 and later use the system prompt. Node shells need
+the phone key in the node user's `authorized_keys` unless `/home` is shared.
+FreeIPA management needs the `ipa` command on mgmt01. The R8 release build has
+not been re-checked since the console libraries were added.

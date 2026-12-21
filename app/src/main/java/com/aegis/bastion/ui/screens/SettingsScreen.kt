@@ -1,5 +1,6 @@
 package com.aegis.bastion.ui.screens
 
+import com.aegis.bastion.ui.theme.ThemeMode
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -61,6 +62,8 @@ fun SettingsScreen(
     onIntervalChange: (PollInterval) -> Unit,
     onTest: (String, String, (String, Boolean) -> Unit) -> Unit,
     modifier: Modifier = Modifier,
+    themeMode: ThemeMode = ThemeMode.DARK,
+    onThemeMode: (ThemeMode) -> Unit = {},
 ) {
     var baseUrl by remember(settings?.baseUrl) { mutableStateOf(settings?.baseUrl.orEmpty()) }
     var token by remember(settings?.token) { mutableStateOf(settings?.token.orEmpty()) }
@@ -199,6 +202,21 @@ fun SettingsScreen(
                 fontSize = 13.sp,
                 color = if (ok) AegisGreen else AegisRed,
             )
+        }
+
+        Text(
+            "Theme",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = themeMode == mode,
+                    onClick = { onThemeMode(mode) },
+                    label = { Text(mode.label) },
+                )
+            }
         }
 
         Spacer(Modifier.height(4.dp))

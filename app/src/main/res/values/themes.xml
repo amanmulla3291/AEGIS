@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-      Launch theme only. Dark is enforced, so there is no values-night variant:
-      the Compose theme (ui/theme/Theme.kt) always uses the dark scheme.
+      Launch theme only (shown for a moment while the app starts). The Compose
+      theme in ui/theme/Theme.kt picks Dark, Light or System from the Link tab.
     -->
     <style name="Theme.Aegis" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@color/aegis_background</item>
