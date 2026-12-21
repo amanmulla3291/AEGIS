@@ -1,5 +1,6 @@
 package com.aegis.bastion.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +75,7 @@ fun NodesScreen(
     onReboot: (String) -> Unit,
     onWake: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenNode: (String) -> Unit = {},
 ) {
     var pending by remember { mutableStateOf<PendingNodeAction?>(null) }
     val defaultReason = stringResource(R.string.drain_default_reason)
@@ -105,6 +107,7 @@ fun NodesScreen(
                 onResume = { pending = PendingNodeAction.Resume(node.name) },
                 onReboot = { pending = PendingNodeAction.Reboot(node.name) },
                 onWake = { pending = PendingNodeAction.Wake(node.name) },
+                onOpen = { onOpenNode(node.name) },
             )
         }
     }
@@ -250,12 +253,15 @@ private fun NodeCard(
     onResume: () -> Unit,
     onReboot: () -> Unit,
     onWake: () -> Unit,
+    onOpen: () -> Unit,
 ) {
     val state = node.nodeState
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),   // tap for history, alarms and SMART
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(

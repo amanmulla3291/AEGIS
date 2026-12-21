@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aegis.bastion.model.PortCounters
 import com.aegis.bastion.model.SwitchFabric
 import com.aegis.bastion.model.SwitchPort
 import com.aegis.bastion.ui.components.LinkBadge
@@ -42,6 +43,7 @@ fun SwitchScreen(
     fabric: SwitchFabric?,
     hasLoadedOnce: Boolean,
     modifier: Modifier = Modifier,
+    counters: Map<String, PortCounters> = emptyMap(),
 ) {
     Column(modifier.fillMaxSize()) {
 
@@ -72,7 +74,7 @@ fun SwitchScreen(
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
             }
-            items(ports, key = { it.port }) { port -> PortRow(port) }
+            items(ports, key = { it.port }) { port -> PortRow(port, counters[port.port]) }
         }
     }
 }
@@ -114,7 +116,7 @@ private fun UnreachableBanner(fabric: SwitchFabric) {
 }
 
 @Composable
-private fun PortRow(port: SwitchPort) {
+private fun PortRow(port: SwitchPort, counters: PortCounters?) {
     val accent = when {
         !port.isUp -> AegisRed
         port.isUnderSpeed -> AegisAmber
@@ -157,6 +159,7 @@ private fun PortRow(port: SwitchPort) {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                counters?.let { TrafficLine(it) }
             }
 
             Text(
@@ -178,4 +181,32 @@ private fun PortRow(port: SwitchPort) {
             }
         }
     }
+}
+
+/** "↓ 101.2  ↑ 48.0 Mb/s" and an error count when the port has any. */
+@Composable
+private fun TrafficLine(c: PortCounters) {
+    val rate = if (c.inMbps != null && c.outMbps != null) {
+        "↓ ${mbps(c.inMbps)}  ↑ ${mbps(c.outMbps)} Mb/s"
+    } else {
+        "measuring…"
+    }
+    val fresh = (c.newErrors ?: 0) > 0
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(rate, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (c.totalErrors > 0) {
+            Text(
+                "  ${c.totalErrors} err" + (if (fresh) " (+${c.newErrors})" else ""),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                color = if (fresh) AegisRed else AegisAmber,
+            )
+        }
+    }
+}
+
+private fun mbps(v: Double): String = when {
+    v >= 100 -> fmt(v, 0)
+    v >= 1 -> fmt(v, 1)
+    else -> fmt(v, 2)
 }

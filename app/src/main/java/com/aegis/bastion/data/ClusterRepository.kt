@@ -3,7 +3,12 @@ package com.aegis.bastion.data
 import com.aegis.bastion.model.ActionResponse
 import com.aegis.bastion.model.DashboardResponse
 import com.aegis.bastion.model.DrainRequest
+import com.aegis.bastion.model.AlertsResponse
+import com.aegis.bastion.model.AuditResponse
+import com.aegis.bastion.model.HealthResponse
 import com.aegis.bastion.model.HistoryResponse
+import com.aegis.bastion.model.NodeDetail
+import com.aegis.bastion.model.SwitchCounters
 import com.aegis.bastion.model.JobDetail
 import com.aegis.bastion.model.JobOutput
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -154,6 +159,13 @@ class ClusterRepository {
 
     suspend fun jobOutput(jobId: String, stream: String, maxKb: Int): ApiResult<JobOutput> =
         call(slow = true) { it.jobOutput(jobId, stream, maxKb) }
+
+    suspend fun alerts(): ApiResult<AlertsResponse> = call(slow = true) { it.alerts() }
+    suspend fun health(): ApiResult<HealthResponse> = call(slow = true) { it.health() }
+    suspend fun audit(limit: Int = 200): ApiResult<AuditResponse> = call { it.audit(limit) }
+    suspend fun nodeDetail(name: String, minutes: Int): ApiResult<NodeDetail> =
+        call(slow = true) { it.nodeDetail(name, minutes) }
+    suspend fun switchCounters(): ApiResult<SwitchCounters> = call { it.switchCounters() }
 
     /** Settings "Test connection": one request, report status verbatim. */
     suspend fun testConnection(settings: ConnectionSettings): ApiResult<DashboardResponse> {

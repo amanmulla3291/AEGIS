@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.Terminal
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,15 +65,19 @@ import com.aegis.bastion.console.ConsoleStatus
 import com.aegis.bastion.console.ConsoleViewModel
 import com.aegis.bastion.ui.screens.ConsoleScreen
 import com.aegis.bastion.ui.screens.HistoryScreen
+import com.aegis.bastion.ui.screens.NodeDetailScreen
+import com.aegis.bastion.ui.screens.StatusScreen
 import com.aegis.bastion.ui.screens.JobsScreen
 import com.aegis.bastion.ui.screens.NodesScreen
 import com.aegis.bastion.ui.screens.SettingsScreen
 import com.aegis.bastion.ui.screens.SwitchScreen
 import com.aegis.bastion.ui.theme.AegisGreen
+import com.aegis.bastion.ui.theme.AegisAmber
 import com.aegis.bastion.ui.theme.AegisRed
 import com.aegis.bastion.ui.theme.AegisTheme
 import com.aegis.bastion.viewmodel.ClusterViewModel
 import com.aegis.bastion.viewmodel.HistoryViewModel
+import com.aegis.bastion.viewmodel.MonitorViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,6 +103,7 @@ fun AegisRoot(
     viewModel: ClusterViewModel = viewModel(factory = ClusterViewModel.Factory),
     historyViewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
     consoleViewModel: ConsoleViewModel = viewModel(factory = ConsoleViewModel.Factory),
+    monitorViewModel: MonitorViewModel = viewModel(factory = MonitorViewModel.Factory),
 ) {
 
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -106,6 +113,16 @@ fun AegisRoot(
     val history by historyViewModel.state.collectAsStateWithLifecycle()
     var queueShowsHistory by rememberSaveable { mutableStateOf(false) }
     val console by consoleViewModel.state.collectAsStateWithLifecycle()
+    val monitor by monitorViewModel.state.collectAsStateWithLifecycle()
+    // Screens on top of the tabs: "status" (bell) or "node" (node detail). Back closes them.
+    var overlay by rememberSaveable { mutableStateOf<String?>(null) }
+    var nodeOpenedFromStatus by rememberSaveable { mutableStateOf(false) }
+    val openNode: (String, Boolean) -> Unit = { name, fromStatus ->
+        nodeOpenedFromStatus = fromStatus
+        monitorViewModel.openNode(name)
+        overlay = "node"
+    }
+    LaunchedEffect(tab, overlay) { monitorViewModel.setFabricVisible(tab == AegisTab.FABRIC && overlay == null) }
 
     // mgmt01's SSH address defaults to the gateway's host (same Tailscale name).
     LaunchedEffect(settings?.normalizedBaseUrl) {
@@ -174,6 +191,17 @@ fun AegisRoot(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { overlay = "status" }) {
+                        if (monitor.badgeCount > 0) {
+                            BadgedBox(badge = {
+                                Badge(containerColor = if (monitor.hasCritical) AegisRed else AegisAmber) {
+                                    Text("${monitor.badgeCount}")
+                                }
+                            }) { Icon(Icons.Outlined.Notifications, contentDescription = "Cluster status") }
+                        } else {
+                            Icon(Icons.Outlined.Notifications, contentDescription = "Cluster status")
+                        }
+                    }
                     IconButton(onClick = viewModel::refreshNow) {
                         Icon(
                             Icons.Outlined.Refresh,
@@ -188,7 +216,10 @@ fun AegisRoot(
                 AegisTab.entries.forEach { entry ->
                     NavigationBarItem(
                         selected = tab == entry,
-                        onClick = { tab = entry },
+                        onClick = {
+                            tab = entry
+                            overlay = null
+                        },
                         icon = {
                             if (entry == AegisTab.JOBS && state.activeJobCount > 0) {
                                 BadgedBox(badge = { Badge { Text("${state.activeJobCount}") } }) {
@@ -212,13 +243,43 @@ fun AegisRoot(
                 // that is not already covered by the tab bar (no gap above the keyboard).
                 .consumeWindowInsets(innerPadding)
         ) {
-            when (tab) {
+            val overlayShown = when (overlay) {
+                "status" -> {
+                    BackHandler { overlay = null }
+                    StatusScreen(
+                        state = monitor,
+                        onBack = { overlay = null },
+                        onTab = monitorViewModel::setStatusTab,
+                        onRefresh = monitorViewModel::refreshStatus,
+                        onOpenNode = { openNode(it, true) },
+                        knownNodes = state.nodes.map { it.name }.toSet(),
+                    )
+                    true
+                }
+                "node" -> {
+                    val close = {
+                        monitorViewModel.closeNode()
+                        overlay = if (nodeOpenedFromStatus) "status" else null
+                    }
+                    BackHandler(onBack = close)
+                    NodeDetailScreen(
+                        state = monitor,
+                        onBack = close,
+                        onMinutes = monitorViewModel::setNodeMinutes,
+                        onRefresh = { monitor.nodeName?.let { monitorViewModel.openNode(it) } },
+                    )
+                    true
+                }
+                else -> false
+            }
+            if (!overlayShown) when (tab) {
                 AegisTab.NODES -> NodesScreen(
                     state = state,
                     onDrain = viewModel::drain,
                     onResume = viewModel::resume,
                     onReboot = viewModel::reboot,
                     onWake = viewModel::wake,
+                    onOpenNode = { openNode(it, false) },
                 )
 
                 AegisTab.JOBS -> Column(Modifier.fillMaxSize()) {
@@ -271,6 +332,7 @@ fun AegisRoot(
                 AegisTab.FABRIC -> SwitchScreen(
                     fabric = state.snapshot?.switchFabric,
                     hasLoadedOnce = state.hasLoadedOnce,
+                    counters = monitor.counters,
                 )
 
                 AegisTab.CONSOLE -> ConsoleScreen(state = console, vm = consoleViewModel)

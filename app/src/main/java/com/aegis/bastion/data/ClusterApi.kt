@@ -3,7 +3,12 @@ package com.aegis.bastion.data
 import com.aegis.bastion.model.ActionResponse
 import com.aegis.bastion.model.DashboardResponse
 import com.aegis.bastion.model.DrainRequest
+import com.aegis.bastion.model.AlertsResponse
+import com.aegis.bastion.model.AuditResponse
+import com.aegis.bastion.model.HealthResponse
 import com.aegis.bastion.model.HistoryResponse
+import com.aegis.bastion.model.NodeDetail
+import com.aegis.bastion.model.SwitchCounters
 import com.aegis.bastion.model.JobDetail
 import com.aegis.bastion.model.JobOutput
 import retrofit2.Response
@@ -61,4 +66,21 @@ interface ClusterApi {
         @Query("stream") stream: String,
         @Query("max_kb") maxKb: Int,
     ): Response<JobOutput>
+
+    // --- monitoring (read-only) ---
+
+    @GET("api/v1/alerts")
+    suspend fun alerts(): Response<AlertsResponse>
+
+    @GET("api/v1/health")
+    suspend fun health(): Response<HealthResponse>
+
+    @GET("api/v1/audit")
+    suspend fun audit(@Query("limit") limit: Int): Response<AuditResponse>
+
+    @GET("api/v1/nodes/{name}/detail")
+    suspend fun nodeDetail(@Path("name") name: String, @Query("minutes") minutes: Int): Response<NodeDetail>
+
+    @GET("api/v1/switch/counters")
+    suspend fun switchCounters(): Response<SwitchCounters>
 }

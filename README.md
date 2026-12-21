@@ -118,6 +118,15 @@ CTRL/ALT apply to the next key on tap and lock on long-press.
 - Host keys are trusted on first use after showing their SHA-256 fingerprint,
   then pinned: a changed key is refused.
 
+**Cluster status (bell).** The bell in the title bar shows how many critical and
+warning alerts are active and opens **Alerts | Health | Audit**: active problems
+(nodes down/drained, CPU temperature, switch links, Netdata alarms, failed jobs,
+failing checks), mgmt01 health checks (services, chrony, NFS, disks, last backup),
+and who drained/rebooted/woke/cancelled what. Tap an alert about a node to open it.
+
+**Node detail.** Tap a node card for its CPU, memory, temperature, load and network
+over 15 min to 24 h (from Netdata), its raised Netdata alarms, and disk SMART status.
+
 **Fabric.** Mapped switch ports with an accent rail for health, link state,
 negotiated speed, and an amber `↓10G` badge when a link is up but below its
 `expected_mbps` — the 10G-at-1G case. `reachable: false` draws a warning banner
