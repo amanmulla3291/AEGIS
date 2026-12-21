@@ -98,6 +98,12 @@ partition, state, runtime and assigned nodes (pending jobs show the Slurm reason
 in their place). Cancel is confirmed with the job's id, name and owner spelled
 out. The tab icon carries a live badge of running + pending jobs.
 
+**Queue → Submit job.** A form (name, partition, nodes, tasks, CPUs, time, memory,
+work dir, commands) that builds an sbatch script, shows it, and submits it over SSH
+as the Console's user with the phone key (`sbatch --parsable`, script on stdin).
+Fields that go into `#SBATCH` lines are validated so they cannot add lines. It uses
+mgmt01's host key pinned by the Console, so connect there once first.
+
 **Queue → History.** A **Live | History** switch at the top of the Queue tab.
 History lists finished jobs from Slurm accounting (`sacct`) for the last 24h, 7 or
 30 days, filtered by outcome (failed, completed, cancelled, timeout, out of memory).
@@ -115,6 +121,14 @@ CTRL/ALT apply to the next key on tap and lock on long-press.
   `10.10.10.254:22` (the switch only accepts SSH from 10.10.10.1). SHA-1-era
   algorithms are enabled for that hop only; the switch password is asked each
   time and never stored.
+- **Nodes**: pick any host (login01, node01, ...) to open a shell there, tunnelled
+  through mgmt01 with the same user and phone key. If home directories are not
+  shared, the key must also be in that node's `~/.ssh/authorized_keys`.
+- **Copy / paste**: long-press or the Select button to select text, then the copy
+  bubble; the Paste button types the clipboard into the shell.
+- **Saved commands**: chips above the key row type a command + Enter (`sinfo`,
+  `squeue`, `df -h`, ... and `show vlan` etc. on the switch). Long-press to edit,
+  `+ add` for your own.
 - Host keys are trusted on first use after showing their SHA-256 fingerprint,
   then pinned: a changed key is refused.
 

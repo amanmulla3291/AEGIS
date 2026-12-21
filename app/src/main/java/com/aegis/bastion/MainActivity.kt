@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +47,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -73,10 +75,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aegis.bastion.console.ConsoleStatus
 import com.aegis.bastion.console.ConsoleViewModel
+import com.aegis.bastion.console.SubmitViewModel
 import com.aegis.bastion.ui.screens.ConsoleScreen
 import com.aegis.bastion.ui.screens.HistoryScreen
 import com.aegis.bastion.ui.screens.NodeDetailScreen
 import com.aegis.bastion.ui.screens.StatusScreen
+import com.aegis.bastion.ui.screens.SubmitJobScreen
 import com.aegis.bastion.ui.screens.JobsScreen
 import com.aegis.bastion.ui.screens.NodesScreen
 import com.aegis.bastion.ui.screens.SettingsScreen
@@ -130,6 +134,7 @@ fun AegisRoot(
     historyViewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
     consoleViewModel: ConsoleViewModel = viewModel(factory = ConsoleViewModel.Factory),
     monitorViewModel: MonitorViewModel = viewModel(factory = MonitorViewModel.Factory),
+    submitViewModel: SubmitViewModel = viewModel(factory = SubmitViewModel.Factory),
 ) {
 
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -140,6 +145,7 @@ fun AegisRoot(
     var queueShowsHistory by rememberSaveable { mutableStateOf(false) }
     val console by consoleViewModel.state.collectAsStateWithLifecycle()
     val monitor by monitorViewModel.state.collectAsStateWithLifecycle()
+    val submit by submitViewModel.state.collectAsStateWithLifecycle()
     // Screens on top of the tabs: "status" (bell) or "node" (node detail). Back closes them.
     var overlay by rememberSaveable { mutableStateOf<String?>(null) }
     var nodeOpenedFromStatus by rememberSaveable { mutableStateOf(false) }
@@ -156,6 +162,9 @@ fun AegisRoot(
     }
 
     var tab by rememberSaveable { mutableStateOf(AegisTab.NODES) }
+    // Console's Node target offers the hosts the dashboard knows.
+    LaunchedEffect(state.nodes.map { it.name }) { consoleViewModel.setNodeChoices(state.nodes.map { it.name }) }
+
     LaunchedEffect(openStatusSignal) { if (openStatusSignal > 0) overlay = "status" }
 
     // Android 13+: alert notifications need the user's OK once.
@@ -310,6 +319,22 @@ fun AegisRoot(
                     )
                     true
                 }
+                "submit" -> {
+                    BackHandler { overlay = null }
+                    SubmitJobScreen(
+                        state = submit,
+                        onBack = { overlay = null },
+                        onChange = submitViewModel::update,
+                        onSubmit = submitViewModel::submit,
+                        onShowQueue = {
+                            submitViewModel.clearResult()
+                            queueShowsHistory = false
+                            viewModel.refreshNow()
+                            overlay = null
+                        },
+                    )
+                    true
+                }
                 else -> false
             }
             if (!overlayShown) when (tab) {
@@ -341,6 +366,8 @@ fun AegisRoot(
                                 onClick = { queueShowsHistory = true },
                                 label = { Text("History", fontSize = 13.sp) },
                             )
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { overlay = "submit" }) { Text("+ Submit job", fontSize = 13.sp) }
                         }
                     }
                     if (queueShowsHistory) {

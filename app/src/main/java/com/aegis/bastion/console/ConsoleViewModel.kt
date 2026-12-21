@@ -33,7 +33,7 @@ import org.connectbot.sshlib.SshSession
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
 
-enum class ConsoleTarget(val label: String) { MGMT01("mgmt01"), SWITCH("Switch") }
+enum class ConsoleTarget(val label: String) { MGMT01("mgmt01"), NODE("Node"), SWITCH("Switch") }
 
 sealed interface ConsoleStatus {
     data object Idle : ConsoleStatus
@@ -60,6 +60,13 @@ data class ConsoleUiState(
     val keyLine: String? = null,
     val keyFingerprint: String? = null,
     val fontSizeSp: Float = DEFAULT_FONT_SP,
+    /** For ConsoleTarget.NODE: which host, reached through mgmt01. */
+    val nodeName: String = "",
+    /** Hosts offered for NODE (from the dashboard). */
+    val nodeChoices: List<String> = emptyList(),
+    val snippets: List<Snippet> = emptyList(),
+    /** Kind of the open session, for filtering saved commands. */
+    val sessionScope: SnippetScope = SnippetScope.LINUX,
 )
 
 const val DEFAULT_FONT_SP = 12f
@@ -87,6 +94,8 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
             user = prefs.getString("user", "hpcadmin").orEmpty(),
             switchUser = prefs.getString("switch_user", "admin").orEmpty(),
             fontSizeSp = prefs.getFloat("font_sp", DEFAULT_FONT_SP),
+            nodeName = prefs.getString("node", "").orEmpty(),
+            snippets = SnippetStore(app).load(),
         )
     )
     val state: StateFlow<ConsoleUiState> = _state.asStateFlow()
@@ -110,6 +119,42 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTarget(t: ConsoleTarget) = _state.update { it.copy(target = t) }
+    fun setNode(name: String) { _state.update { it.copy(nodeName = name) }; prefs.edit().putString("node", name).apply() }
+
+    /** Node names from the dashboard; the first becomes the default pick. */
+    fun setNodeChoices(names: List<String>) {
+        if (names == _state.value.nodeChoices) return
+        _state.update { it.copy(nodeChoices = names) }
+        if (_state.value.nodeName.isBlank() && names.isNotEmpty()) setNode(names.first())
+    }
+
+    // --- saved commands -------------------------------------------------------
+
+    private val snippetStore = SnippetStore(app)
+
+    fun runSnippet(sn: Snippet) {
+        if (_state.value.status != ConsoleStatus.Connected) return
+        outgoing.trySend((sn.command + "\r").toByteArray(Charsets.UTF_8))
+    }
+
+    fun saveSnippet(sn: Snippet) {
+        val list = _state.value.snippets
+        val next = if (list.any { it.id == sn.id }) list.map { if (it.id == sn.id) sn else it } else list + sn
+        _state.update { it.copy(snippets = next) }
+        snippetStore.save(next)
+    }
+
+    fun deleteSnippet(id: String) {
+        val next = _state.value.snippets.filterNot { it.id == id }
+        _state.update { it.copy(snippets = next) }
+        snippetStore.save(next)
+    }
+
+    /** Clipboard text into the shell; newlines become Enter like a real paste. */
+    fun paste(text: String) {
+        if (text.isEmpty() || _state.value.status != ConsoleStatus.Connected) return
+        outgoing.trySend(text.replace("\r\n", "\r").replace('\n', '\r').toByteArray(Charsets.UTF_8))
+    }
     fun setHost(v: String) { _state.update { it.copy(host = v.trim()) }; prefs.edit().putString("host", v.trim()).apply() }
     fun setUser(v: String) { _state.update { it.copy(user = v.trim()) }; prefs.edit().putString("user", v.trim()).apply() }
     fun setSwitchUser(v: String) { _state.update { it.copy(switchUser = v.trim()) }; prefs.edit().putString("switch_user", v.trim()).apply() }
@@ -239,6 +284,35 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
                 is AuthResult.Error -> { teardown(); fail("Switch sign-in failed: ${auth.message}"); return }
             }
             shellClient = sw
+        } else if (s.target == ConsoleTarget.NODE) {
+            val node = s.nodeName
+            if (node.isBlank()) { teardown(); fail("Pick a node first"); return }
+            status(ConsoleStatus.Working("Opening a tunnel to $node through mgmt01…"))
+            val tunnel = mgmt.openDirectTcpipTransport(node, 22)
+                ?: run { teardown(); fail("mgmt01 would not open a tunnel to $node:22"); return }
+            val hop = SshClient(SshClientConfig {
+                transportFactory = tunnel
+                hostKeyVerifier = verifier("$node:22", node)
+                hostKeyAlgorithms = preferAndroidVerifiable(hostKeyAlgorithms)
+                keepAliveIntervalMs = 30_000L
+            })
+            switchClient = hop            // the second hop, torn down like the switch one
+            if (!connected(hop.connect(), node)) return
+            status(ConsoleStatus.Working("Signing in to $node as ${s.user} with the phone key…"))
+            when (val auth = hop.authenticate(s.user, phoneKeyAuth)) {
+                is AuthResult.Success -> Unit
+                is AuthResult.Failure -> {
+                    teardown()
+                    fail(
+                        "$node refused the phone key for ${s.user}. If home directories are not shared, " +
+                            "add the key below to ~${s.user}/.ssh/authorized_keys on $node too.",
+                        keyHelp = true,
+                    )
+                    return
+                }
+                is AuthResult.Error -> { teardown(); fail("Sign-in to $node failed: ${auth.message}"); return }
+            }
+            shellClient = hop
         } else {
             shellClient = mgmt
         }
@@ -255,8 +329,13 @@ class ConsoleViewModel(app: Application) : AndroidViewModel(app) {
 
         val emu = withContext(Dispatchers.Main) { newEmulator() }
         startIo(sess, emu)
-        val title = if (s.target == ConsoleTarget.SWITCH) "${s.switchUser}@switch" else "${s.user}@mgmt01"
-        _state.update { it.copy(status = ConsoleStatus.Connected, emulator = emu, title = title) }
+        val title = when (s.target) {
+            ConsoleTarget.SWITCH -> "${s.switchUser}@switch"
+            ConsoleTarget.NODE -> "${s.user}@${s.nodeName}"
+            ConsoleTarget.MGMT01 -> "${s.user}@mgmt01"
+        }
+        val scope = if (s.target == ConsoleTarget.SWITCH) SnippetScope.SWITCH else SnippetScope.LINUX
+        _state.update { it.copy(status = ConsoleStatus.Connected, emulator = emu, title = title, sessionScope = scope) }
     }
 
     /**

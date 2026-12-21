@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +51,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +63,8 @@ import com.aegis.bastion.console.ConsoleTarget
 import com.aegis.bastion.console.ConsoleUiState
 import com.aegis.bastion.console.ConsoleViewModel
 import com.aegis.bastion.console.ModState
+import com.aegis.bastion.console.Snippet
+import com.aegis.bastion.console.SnippetScope
 import com.aegis.bastion.console.StickyModifiers
 import com.aegis.bastion.ui.theme.AegisAmber
 import com.aegis.bastion.ui.theme.AegisCyan
@@ -64,6 +73,8 @@ import com.aegis.bastion.ui.theme.AegisOnDark
 import com.aegis.bastion.ui.theme.AegisRed
 import com.aegis.bastion.ui.theme.AegisSurfaceVariant
 import kotlinx.coroutines.launch
+import org.connectbot.terminal.SelectionController
+import org.connectbot.terminal.SelectionMode
 import org.connectbot.terminal.Terminal
 import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.VTermKey
@@ -180,6 +191,19 @@ private fun SetupView(state: ConsoleUiState, vm: ConsoleViewModel, modifier: Mod
             enabled = !working,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (state.target == ConsoleTarget.NODE) {
+            Text("Node (reached through mgmt01, same user and phone key)", fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                state.nodeChoices.forEach { n ->
+                    FilterChip(selected = state.nodeName == n, onClick = { vm.setNode(n) },
+                        label = { Text(n, fontSize = 13.sp) }, enabled = !working)
+                }
+            }
+        }
         if (state.target == ConsoleTarget.SWITCH) {
             OutlinedTextField(
                 value = state.switchUser,
@@ -193,7 +217,13 @@ private fun SetupView(state: ConsoleUiState, vm: ConsoleViewModel, modifier: Mod
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = vm::connect, enabled = !working) {
-                Text(if (state.target == ConsoleTarget.SWITCH) "Connect to switch" else "Connect to mgmt01")
+                Text(
+                    when (state.target) {
+                        ConsoleTarget.SWITCH -> "Connect to switch"
+                        ConsoleTarget.NODE -> "Connect to ${state.nodeName.ifBlank { "node" }}"
+                        ConsoleTarget.MGMT01 -> "Connect to mgmt01"
+                    }
+                )
             }
             if (working) OutlinedButton(onClick = vm::disconnect) { Text("Cancel") }
             if (!working && state.emulator != null) {
@@ -284,6 +314,18 @@ private fun TerminalView(
     modifier: Modifier,
 ) {
     val connected = state.status is ConsoleStatus.Connected
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var selection by remember { mutableStateOf<SelectionController?>(null) }
+    var editing by remember { mutableStateOf<Snippet?>(null) }
+    val pasteClipboard: () -> Unit = {
+        scope.launch {
+            val text = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(context)?.toString()
+            if (!text.isNullOrEmpty()) vm.paste(text)
+        }
+    }
     Column(
         modifier
             .fillMaxSize()
@@ -302,6 +344,14 @@ private fun TerminalView(
                 fontSize = 13.sp,
                 modifier = Modifier.weight(1f),
             )
+            if (connected) {
+                IconButton(onClick = { selection?.startSelection(SelectionMode.CHARACTER) }) {
+                    Icon(Icons.Outlined.SelectAll, contentDescription = "Select text to copy")
+                }
+                IconButton(onClick = pasteClipboard) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste")
+                }
+            }
             TextButton(onClick = { vm.stepFont(-1f) }) { Text("A−", fontSize = 13.sp) }
             TextButton(onClick = { vm.stepFont(1f) }) { Text("A+", fontSize = 15.sp) }
             if (connected) {
@@ -326,9 +376,106 @@ private fun TerminalView(
             keyboardEnabled = connected,
             showSoftKeyboard = connected,
             modifierManager = vm.modifiers,
+            onSelectionControllerAvailable = { selection = it },
+            onPasteRequest = pasteClipboard,
         )
-        if (connected) ExtraKeys(vm.modifiers, onKey = vm::sendKey, onChar = vm::sendChar)
+        if (connected) {
+            SnippetBar(
+                snippets = state.snippets.filter { it.scope == state.sessionScope },
+                onRun = vm::runSnippet,
+                onEdit = { editing = it },
+                onAdd = {
+                    editing = Snippet(id = "u-" + System.currentTimeMillis(), label = "", command = "",
+                        scope = state.sessionScope)
+                },
+            )
+            ExtraKeys(vm.modifiers, onKey = vm::sendKey, onChar = vm::sendChar)
+        }
     }
+
+    editing?.let { sn ->
+        SnippetDialog(
+            snippet = sn,
+            isNew = state.snippets.none { it.id == sn.id },
+            onSave = { vm.saveSnippet(it); editing = null },
+            onDelete = { vm.deleteSnippet(sn.id); editing = null },
+            onDismiss = { editing = null },
+        )
+    }
+}
+
+/** Saved commands: tap types the command + Enter; long-press edits; + adds. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SnippetBar(
+    snippets: List<Snippet>,
+    onRun: (Snippet) -> Unit,
+    onEdit: (Snippet) -> Unit,
+    onAdd: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0A0F1A))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        snippets.forEach { sn ->
+            Box(
+                Modifier
+                    .background(AegisSurfaceVariant, RoundedCornerShape(14.dp))
+                    .combinedClickable(onClick = { onRun(sn) }, onLongClick = { onEdit(sn) })
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) { Text(sn.label, color = AegisCyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
+        }
+        Box(
+            Modifier
+                .background(Color.Transparent, RoundedCornerShape(14.dp))
+                .combinedClickable(onClick = onAdd)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) { Text("+ add", color = AegisOnDark, fontSize = 12.sp) }
+    }
+}
+
+@Composable
+private fun SnippetDialog(
+    snippet: Snippet,
+    isNew: Boolean,
+    onSave: (Snippet) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var label by remember(snippet.id) { mutableStateOf(snippet.label) }
+    var command by remember(snippet.id) { mutableStateOf(snippet.command) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isNew) "New saved command" else "Edit saved command") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (snippet.scope == SnippetScope.SWITCH) "For switch sessions" else "For mgmt01 and node sessions",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(value = label, onValueChange = { label = it.take(24) }, singleLine = true,
+                    label = { Text("Name") })
+                OutlinedTextField(value = command, onValueChange = { command = it }, label = { Text("Command") },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(snippet.copy(label = label.trim(), command = command.trim())) },
+                enabled = label.isNotBlank() && command.isNotBlank(),
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (!isNew) TextButton(onClick = onDelete) { Text("Delete", color = AegisRed) }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 /** Termux-style two-row key bar. CTRL/ALT: tap = next key only, long-press = lock. */
